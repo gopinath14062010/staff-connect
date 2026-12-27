@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <meta name="description" content="Department-based school staff communication and task dispatch">
+  <title>Staff Connect</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Login screen (Firebase mode) -->
+  <section id="loginScreen" class="login-screen hidden">
+    <div class="login-card">
+      <div class="brand-mark">SC</div>
+      <h1>Staff Connect</h1>
+      <p id="loginSubtitle">Sign in with your school staff account</p>
+      <div class="tabs">
+        <button id="tabSignIn" class="tab active" type="button">Sign in</button>
+        <button id="tabSignUp" class="tab" type="button">Create account</button>
+      </div>
+      <form id="signInForm" class="form">
+        <label>Email<input id="inEmail" type="email" required autocomplete="email" placeholder="name@school.edu"></label>
+        <label>Password<input id="inPassword" type="password" required autocomplete="current-password"></label>
+        <button class="btn primary full" type="submit">Sign in</button>
+      </form>
+      <form id="signUpForm" class="form hidden">
+        <label>Full name<input id="upName" type="text" required placeholder="Your full name"></label>
+        <label>Email<input id="upEmail" type="email" required autocomplete="email" placeholder="name@school.edu"></label>
+        <label>Password<input id="upPassword" type="password" required minlength="6" autocomplete="new-password"></label>
+        <label>Department<select id="upDept"></select></label>
+        <button class="btn primary full" type="submit">Create account</button>
+      </form>
+      <div id="hostedLogin" class="form hidden">
+        <label>Choose your staff identity
+          <select id="hostedUser"></select>
+        </label>
+        <p class="hint">Task permissions follow your role. Admin access can be unlocked on any device with the admin secret code.</p>
+        <button id="hostedContinue" class="btn primary full" type="button">Continue</button>
+      </div>
+      <p id="loginError" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Main app -->
+  <div id="appShell" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="side-head">
+        <div>
+          <div class="brand-title">Staff Connect</div>
+          <div id="schoolName" class="brand-sub">School Staff</div>
+        </div>
+        <button id="closeDrawer" class="icon-btn mobile-only" type="button" aria-label="Close menu">&#10005;</button>
+      </div>
+      <div id="adminBadge" class="admin-badge hidden">ADMIN</div>
+
+      <button id="sideChat" class="side-action side-nav active" type="button">&#128172;  Messages</button>
+      <button id="sideTasks" class="side-action side-nav" type="button">&#9989;  Dispatch Board <span id="sideTaskCount" class="side-count">0</span></button>
+
+      <div class="side-section">
+        <span>CHANNELS</span>
+        <button id="btnAddChannel" class="plus-btn hidden" type="button" title="New channel">+</button>
+      </div>
+      <div id="channelList" class="side-list"></div>
+
+      <div class="side-section">
+        <span>DIRECT MESSAGES</span>
+        <button id="btnNewDm" class="plus-btn" type="button" title="New direct message">+</button>
+      </div>
+      <div id="dmList" class="side-list"></div>
+
+      <div class="side-foot">
+        <button id="btnAdminPanel" class="side-action hidden" type="button">Admin Panel</button>
+        <button id="btnUnlock" class="side-action hidden" type="button">Unlock admin with code</button>
+        <div class="user-chip">
+          <div>
+            <div id="userName" class="user-name"></div>
+            <div id="userRole" class="user-role"></div>
+          </div>
+          <button id="btnMenu" class="icon-btn" type="button" title="Options">&#8942;</button>
+        </div>
+      </div>
+    </aside>
+    <div id="backdrop" class="backdrop hidden"></div>
+
+    <main class="main">
+      <header class="header">
+        <button id="openDrawer" class="icon-btn mobile-only" type="button" aria-label="Open menu">&#9776;</button>
+        <div class="view-switch">
+          <button id="viewChat" class="vbtn active" type="button">Chat</button>
+          <button id="viewTasks" class="vbtn" type="button">Tasks <span id="taskCount" class="badge">0</span></button>
+        </div>
+        <div class="header-text">
+          <div id="headerTitle" class="header-title">Select a channel</div>
+          <div id="headerSub" class="header-sub"></div>
+        </div>
+        <span id="headerPill" class="pill hidden"></span>
+        <button id="btnAnnounce" class="btn primary small hidden" type="button">Announce</button>
+      </header>
+
+      <!-- Chat view -->
+      <section id="chatView" class="view">
+        <div id="pinnedBar" class="pinned-bar hidden"><strong>PINNED:</strong> <span id="pinnedText"></span></div>
+        <div id="chatScroll" class="chat-scroll">
+          <div id="chatContainer" class="chat-container"></div>
+        </div>
+        <form id="composer" class="composer">
+          <textarea id="messageInput" rows="1" placeholder="Write a message..."></textarea>
+          <button class="btn primary" type="submit">Send</button>
+        </form>
+      </section>
+
+      <!-- Dispatch view -->
+      <section id="tasksView" class="view hidden">
+        <div class="tasks-toolbar">
+          <div id="taskStats" class="stats"></div>
+          <div class="row">
+            <select id="taskFilter">
+              <option value="open">Open tasks</option>
+              <option value="mine">Assigned to me</option>
+              <option value="all">All tasks</option>
+              <option value="done">Done</option>
+              <option value="issue">Issues</option>
+            </select>
+            <button id="btnNewTask" class="btn primary small hidden" type="button">+ New task</button>
+          </div>
+        </div>
+        <div id="taskList" class="task-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal host -->
+  <div id="modalRoot" class="modal-root hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

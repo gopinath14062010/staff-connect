@@ -1,0 +1,9 @@
+{
+  "mode": "demo",
+  "schoolName": "Greenwood School",
+  "firebase": {
+    "apiKey": "",
+    "databaseURL": "",
+    "projectId": ""
+  }
+}

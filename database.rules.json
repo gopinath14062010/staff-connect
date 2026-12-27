@@ -1,0 +1,72 @@
+{
+  "rules": {
+    "settings": {
+      "schoolName": {
+        ".read": true,
+        ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || !root.child('settings/adminConfigured').val())"
+      },
+      "adminConfigured": {
+        ".read": true,
+        ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || !data.exists())"
+      },
+      "adminSecret": {
+        ".read": false,
+        ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || !data.exists())"
+      }
+    },
+    "adminClaims": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && (!newData.exists() || newData.val() === root.child('settings/adminSecret').val())"
+      }
+    },
+    "adminUids": {
+      ".read": "auth != null",
+      "$uid": {
+        ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || (auth.uid === $uid && root.child('adminClaims').child(auth.uid).exists()))"
+      }
+    },
+    "departments": {
+      ".read": true,
+      ".write": "auth != null && root.child('adminUids').child(auth.uid).val() === true"
+    },
+    "users": {
+      ".read": "auth != null",
+      "$uid": {
+        ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || (auth.uid === $uid && !data.exists()))"
+      }
+    },
+    "channels": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('adminUids').child(auth.uid).val() === true"
+    },
+    "messages": {
+      "$channelId": {
+        ".read": "auth != null",
+        "$messageId": {
+          ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || (!data.exists() && newData.exists() && newData.child('senderId').val() === auth.uid))"
+        }
+      }
+    },
+    "dms": {
+      ".read": "auth != null",
+      "$dmId": {
+        ".write": "auth != null && ((!data.exists() && newData.child('participants').hasChild(auth.uid)) || root.child('adminUids').child(auth.uid).val() === true)"
+      }
+    },
+    "dmMessages": {
+      "$dmId": {
+        ".read": "auth != null && root.child('dms').child($dmId).child('participants').hasChild(auth.uid)",
+        "$messageId": {
+          ".write": "auth != null && root.child('dms').child($dmId).child('participants').hasChild(auth.uid) && (root.child('adminUids').child(auth.uid).val() === true || (!data.exists() && newData.exists() && newData.child('senderId').val() === auth.uid))"
+        }
+      }
+    },
+    "tasks": {
+      ".read": "auth != null",
+      "$taskId": {
+        ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || root.child('users').child(auth.uid).child('role').val() === 'coordinator' || !data.exists() || data.child('assignedTo').val() === auth.uid)"
+      }
+    }
+  }
+}

@@ -1,0 +1,1172 @@
+/**
+ * Staff Connect — mobile web / PWA client.
+ * Shares the exact Firebase Realtime Database structure and rules with the desktop app.
+ */
+(() => {
+  'use strict';
+
+  const CFG = window.STAFF_CONNECT_CONFIG || {
+    mode: 'demo', schoolName: 'School Staff', demoAdminCode: 'ADMIN123',
+    firebase: { apiKey: '', databaseURL: '', projectId: '' }
+  };
+  const SESSION_KEY = 'staffConnectSession_v1';
+  const DEMO_KEY = 'staffConnectDemoDb_v1';
+  const $ = (id) => document.getElementById(id);
+
+  const ROLES = {
+    admin: 'Admin / Front Desk', front_desk: 'Front Desk',
+    coordinator: 'Coordinator / Principal', teacher: 'Teacher',
+    peon: 'Peon / Runner', gate: 'Gate Security',
+  };
+  const TASK_TYPES = ['Call a student', 'Deliver file / circular', 'Escort visitor', 'Carry materials', 'Other'];
+  const TASK_STATUSES = {
+    unassigned: 'Unassigned', assigned: 'Assigned', accepted: 'Accepted',
+    in_progress: 'In progress', done: 'Done', issue: 'Issue reported',
+  };
+  const STATUS_COLORS = {
+    unassigned: '#64748B', assigned: '#F59E0B', accepted: '#0EA5E9',
+    in_progress: '#6366F1', done: '#10B981', issue: '#EF4444',
+  };
+
+  const DB_VERSION = 2;
+  const state = {
+    mode: CFG.mode === 'hosted' ? 'hosted'
+      : (CFG.mode === 'firebase' && CFG.firebase.apiKey && CFG.firebase.databaseURL ? 'firebase' : 'demo'),
+    db: emptyDb(),
+    uid: '',
+    auth: null,
+    selected: null, // { kind: 'channel'|'dm', id }
+    view: 'chat',
+    poll: null,
+    toastTimer: null,
+  };
+
+  // ------------------------------------------------------------------
+  // Helpers
+  // ------------------------------------------------------------------
+  function emptyDb() {
+    return {
+      version: DB_VERSION,
+      settings: { schoolName: CFG.schoolName || 'School Staff', adminCode: null, adminConfigured: false },
+      adminUids: {}, departments: {}, users: {}, channels: {},
+      messages: {}, dms: {}, dmMessages: {}, tasks: {},
+    };
+  }
+  const nowIso = () => new Date().toISOString();
+  const uid = (p = 'id') => `${p}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+  const slug = (s) => (s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || uid('x'));
+  const fmtTime = (iso) => {
+    try { return new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); }
+    catch { return ''; }
+  };
+  const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ageText = (iso) => {
+    const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+    if (!isFinite(mins) || mins < 1) return 'just now';
+    if (mins < 60) return `${mins} min ago`;
+    if (mins < 1440) return `${Math.floor(mins / 60)} hr ago`;
+    return `${Math.floor(mins / 1440)} day(s) ago`;
+  };
+  const isOverdue = (t) => t.status !== 'done' && t.createdAt && (Date.now() - new Date(t.createdAt).getTime()) >= 4 * 3600000;
+  const canCreateTask = (role, admin) => admin || ['admin', 'front_desk', 'coordinator'].includes(role);
+  const canAssignTask = (role, admin) => canCreateTask(role, admin);
+  const canChangeStatus = (task, uid0, role, admin) => admin || role === 'coordinator' || (role === 'peon' && task.assignedTo === uid0);
+
+  function toast(text) {
+    const el = $('toast');
+    el.textContent = text;
+    el.classList.remove('hidden');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+  }
+  function errMsg(exc) {
+    const raw = String(exc && exc.message || exc);
+    const map = {
+      EMAIL_EXISTS: 'That email is already registered.',
+      INVALID_EMAIL: 'That email is not valid.',
+      INVALID_PASSWORD: 'Incorrect password.',
+      EMAIL_NOT_FOUND: 'No account found for that email.',
+      WEAK_PASSWORD: 'Password must be at least 6 characters.',
+      INVALID_ID_TOKEN: 'Your session expired. Sign in again.',
+      USER_NOT_FOUND: 'Your session expired. Sign in again.',
+    };
+    if (raw.includes('permission_denied') || raw.includes('PERMISSION_DENIED')) return 'Permission denied. Check the admin code or database rules.';
+    for (const [k, v] of Object.entries(map)) if (raw.includes(k)) return v;
+    return raw;
+  }
+
+  // ------------------------------------------------------------------
+  // Demo dataset (offline, stored in this browser only)
+  // ------------------------------------------------------------------
+  function demoSeed() {
+    const db = emptyDb();
+    db.settings.schoolName = CFG.schoolName || 'Greenwood School';
+    db.settings.adminCode = CFG.demoAdminCode || 'ADMIN123';
+    db.settings.adminConfigured = true;
+    const t = nowIso();
+    const admin = 'usr_admin';
+    db.adminUids = { [admin]: true };
+    [
+      [admin, 'You (Admin)', 'dept_office', 'admin'],
+      ['usr_coord', 'Mrs. Nair (Coordinator)', 'dept_office', 'coordinator'],
+      ['usr_office', 'Mr. Patel (Front Desk)', 'dept_office', 'front_desk'],
+      ['usr_math', 'Ms. Rivera', 'dept_math', 'teacher'],
+      ['usr_sci', 'Mr. Okafor', 'dept_science', 'teacher'],
+      ['usr_eng', 'Mrs. Chen', 'dept_english', 'teacher'],
+      ['usr_it', 'Mr. Brooks', 'dept_it', 'teacher'],
+      ['usr_peon1', 'Ravi (Peon)', '', 'peon'],
+      ['usr_peon2', 'Suresh (Runner)', '', 'peon'],
+      ['usr_gate', 'Gate Officer', '', 'gate'],
+    ].forEach(([id, name, department, role]) => {
+      db.users[id] = { name, email: '', department, role, active: true, createdAt: t };
+    });
+    [
+      ['dept_math', 'Mathematics', '#4F46E5'],
+      ['dept_science', 'Science', '#0EA5E9'],
+      ['dept_english', 'English', '#10B981'],
+      ['dept_office', 'Administration', '#F59E0B'],
+      ['dept_it', 'IT', '#8B5CF6'],
+    ].forEach(([id, name, color]) => { db.departments[id] = { name, color, description: '', createdAt: t }; });
+    [
+      ['ch_general', 'All Staff', 'all', 'discussion'],
+      ['ch_announcements', 'School Announcements', 'all', 'announcement'],
+      ['ch_math', 'Mathematics', 'dept_math', 'discussion'],
+      ['ch_science', 'Science', 'dept_science', 'discussion'],
+      ['ch_english', 'English', 'dept_english', 'discussion'],
+      ['ch_office', 'Administration', 'dept_office', 'discussion'],
+      ['ch_it', 'IT', 'dept_it', 'discussion'],
+    ].forEach(([id, name, department, type]) => { db.channels[id] = { name, department, type, description: '', createdAt: t }; });
+    const say = (cid, senderId, text, pinned = false) => {
+      const mid = uid('msg');
+      (db.messages[cid] ||= {})[mid] = {
+        text, senderId, senderName: db.users[senderId].name, createdAt: t, pinned,
+      };
+    };
+    say('ch_announcements', admin, 'Welcome to Staff Connect! Check this channel for official notices.', true);
+    say('ch_general', admin, 'Good morning everyone — happy to have the whole team here.');
+    say('ch_general', 'usr_math', 'The new term timetable is posted in the office.');
+    say('ch_math', 'usr_math', 'Department planning is after school on Tuesday.');
+    say('ch_science', 'usr_sci', 'Please label all lab kits with your class period.');
+    db.dms.dm_1 = { participants: [admin, 'usr_math'], createdAt: t };
+    db.dmMessages.dm_1 = {};
+    say('dm_1', admin, 'Hi! Could you cover my playground duty on Thursday?');
+    say('dm_1', 'usr_math', 'Of course, no problem at all.');
+    const demoTask = (title, assignee, type, details, location, status, priority = 'normal') => {
+      const id = uid('task');
+      db.tasks[id] = {
+        id, title, details, type, location, priority,
+        createdBy: admin, createdByName: db.users[admin].name,
+        assignedTo: assignee, assignedToName: db.users[assignee]?.name || '',
+        status, createdAt: t, updatedAt: t,
+        acceptedAt: status !== 'assigned' ? t : '', completedAt: status === 'done' ? t : '',
+        history: [{ at: t, by: admin, byName: db.users[admin].name, action: 'created', text: 'Task created' }],
+      };
+    };
+    demoTask('Call Aarav Sharma to the front office', 'usr_peon1', 'Call a student', 'Parent is waiting at reception.', 'Class 7B', 'assigned', 'urgent');
+    demoTask('Deliver Grade 9 circular to staff room', 'usr_peon2', 'Deliver file / circular', 'Signed circulars for all teachers.', 'Staff Room', 'accepted');
+    demoTask('Carry science lab kits to Room 204', 'usr_peon1', 'Carry materials', 'Two boxes, handle with care.', 'Science Lab', 'in_progress');
+    demoTask('Escort visitor to Principal office', 'usr_peon2', 'Escort visitor', 'Appointment at 11 AM.', 'Main Gate', 'done');
+    return db;
+  }
+  // remove accidental dm messages from messages map generated by `say`
+  function cleanDemoSeed() {
+    const db = demoSeed();
+    delete db.messages.dm_1;
+    return db;
+  }
+
+  const localStore = {
+    load() {
+      try {
+        const raw = localStorage.getItem(DEMO_KEY);
+        if (raw) {
+          const db = JSON.parse(raw);
+          if (db && db.users && db.version === DB_VERSION) return Object.assign(emptyDb(), db);
+        }
+      } catch {}
+      const db = cleanDemoSeed();
+      localStorage.setItem(DEMO_KEY, JSON.stringify(db));
+      return db;
+    },
+    write(db) { localStorage.setItem(DEMO_KEY, JSON.stringify(db)); },
+    async fetchAll() { return localStore.load(); },
+    async put(path, value) {
+      const db = localStore.load();
+      const parts = path.split('/').filter(Boolean);
+      if (path === 'settings/adminSecret') { db.settings.adminCode = value; }
+      else if (path === 'settings/adminConfigured') { db.settings.adminConfigured = true; }
+      else if (parts[0] === 'adminClaims') { db._claim = value; }
+      else if (parts[0] === 'adminUids') { db.adminUids[parts[1]] = value; }
+      else if (parts[0] === 'users') { db.users[parts[1]] = Object.assign(db.users[parts[1]] || {}, value); }
+      else if (parts[0] === 'departments') { db.departments[parts[1]] = Object.assign(db.departments[parts[1]] || {}, value); }
+      else if (parts[0] === 'channels') { db.channels[parts[1]] = Object.assign(db.channels[parts[1]] || {}, value); }
+      else if (parts[0] === 'messages') { (db.messages[parts[1]] ||= {})[parts[2]] = value; }
+      else if (parts[0] === 'dmMessages') { (db.dmMessages[parts[1]] ||= {})[parts[2]] = value; }
+      else if (parts[0] === 'dms') { db.dms[parts[1]] = value; }
+      else if (parts[0] === 'tasks') { db.tasks[parts[1]] = Object.assign(db.tasks[parts[1]] || {}, value); }
+      localStore.write(db);
+      return value;
+    },
+    async patch(path, value) {
+      const db = localStore.load();
+      const parts = path.split('/').filter(Boolean);
+      const target = parts.length === 2 && db[parts[0]] ? (db[parts[0]][parts[1]] ||= {})
+        : parts.length === 3 && db[parts[0]] && db[parts[0]][parts[1]] ? (db[parts[0]][parts[1]][parts[2]] ||= {}) : null;
+      if (target) Object.assign(target, value);
+      localStore.write(db);
+    },
+    async del(path) {
+      const db = localStore.load();
+      const parts = path.split('/').filter(Boolean);
+      if (parts[0] === 'adminClaims') delete db._claim;
+      else if (parts.length === 2 && db[parts[0]]) delete db[parts[0]][parts[1]];
+      else if (parts.length === 3 && db[parts[0]] && db[parts[0]][parts[1]]) delete db[parts[0]][parts[1]][parts[2]];
+      localStore.write(db);
+    },
+    async reset() { localStorage.removeItem(DEMO_KEY); },
+  };
+
+  // ------------------------------------------------------------------
+  // Firebase REST store
+  // ------------------------------------------------------------------
+  function loadSession() {
+    try { return JSON.parse(localStorage.getItem(SESSION_KEY) || '{}'); } catch { return {}; }
+  }
+  function saveSession(data) { localStorage.setItem(SESSION_KEY, JSON.stringify(data)); }
+
+  function authReq(path, payload) {
+    const url = `https://identitytoolkit.googleapis.com/v1/${path}?key=${encodeURIComponent(CFG.firebase.apiKey)}`;
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error?.message || `Auth error ${r.status}`);
+        return data;
+      });
+  }
+  function storeAuth(data) {
+    state.auth = {
+      idToken: data.idToken || state.auth?.idToken || '',
+      refreshToken: data.refreshToken || state.auth?.refreshToken || '',
+      localId: data.localId || state.auth?.localId || '',
+      email: data.email || state.auth?.email || '',
+      displayName: data.displayName || state.auth?.displayName || '',
+      expiresAt: Date.now() + Number(data.expiresIn || 3600) * 1000 - 120000,
+    };
+    state.uid = state.auth.localId;
+    saveSession({ ...sessionBase(), auth: state.auth });
+  }
+  function sessionBase() { return { mode: state.mode }; }
+
+  async function ensureToken() {
+    if (!state.auth) throw new Error('Sign in first');
+    if (state.auth.expiresAt && Date.now() >= state.auth.expiresAt && state.auth.refreshToken) {
+      const r = await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(CFG.firebase.apiKey)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: state.auth.refreshToken }),
+      });
+      if (!r.ok) throw new Error('Session expired. Please sign in again.');
+      storeAuth(await r.json());
+    }
+    return state.auth.idToken;
+  }
+
+  async function fbReq(method, path, body) {
+    const token = await ensureToken();
+    const url = `${CFG.firebase.databaseURL.replace(/\/$/, '')}/${path.replace(/^\/|\/$/g, '')}.json?auth=${encodeURIComponent(token)}`;
+    const opts = { method, headers: {} };
+    if (body !== undefined && body !== null) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    const r = await fetch(url, opts);
+    const text = await r.text();
+    if (!r.ok) throw new Error(text || `Database error ${r.status}`);
+    return text ? JSON.parse(text) : null;
+  }
+
+  const firebaseStore = {
+    async fetchAll() {
+      const data = await fbReq('GET', '');
+      return Object.assign(emptyDb(), data && typeof data === 'object' ? data : {});
+    },
+    put: (path, value) => fbReq('PUT', path, value),
+    patch: (path, value) => fbReq('PATCH', path, value),
+    del: (path) => fbReq('DELETE', path),
+  };
+
+  async function hostedAction(op, path, value) {
+    const r = await fetch('/api/action', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op, path, value, uid: state.uid }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || `Request failed (${r.status})`);
+    if (data.db) { state.db = data.db; render(); }
+    return data;
+  }
+  const hostedStore = {
+    async fetchAll() {
+      const r = await fetch('/api/state');
+      if (!r.ok) throw new Error('Cannot reach hosted server');
+      return Object.assign(emptyDb(), await r.json());
+    },
+    put: (path, value) => hostedAction('put', path, value),
+    patch: (path, value) => hostedAction('patch', path, value),
+    del: (path) => hostedAction('del', path),
+  };
+  const store = () => (state.mode === 'firebase' ? firebaseStore : state.mode === 'hosted' ? hostedStore : localStore);
+
+  // ------------------------------------------------------------------
+  // Unified operations
+  // ------------------------------------------------------------------
+  async function fetchAll() { return store().fetchAll(); }
+  async function put(path, value) { await store().put(path, value); await sync(); }
+  async function patch(path, value) { await store().patch(path, value); await sync(); }
+  async function del(path) { await store().del(path); await sync(); }
+
+  async function setupAdminCode(code) {
+    const uid0 = state.uid || 'usr_admin';
+    await store().put('settings/adminSecret', code);
+    await store().put('settings/adminConfigured', true);
+    await store().put(`adminClaims/${uid0}`, code);
+    await store().put(`adminUids/${uid0}`, true);
+    await store().del(`adminClaims/${uid0}`);
+    await store().patch(`users/${uid0}`, { role: 'admin' });
+    await sync();
+  }
+  async function claimAdmin(code) {
+    if (state.mode === 'hosted') {
+      const r = await fetch('/api/action', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'claim_admin', code, uid: state.uid }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) return false;
+      if (data.db) { state.db = data.db; render(); }
+      return true;
+    }
+    if (state.mode === 'demo') {
+      const db = await fetchAll();
+      if (String(db.settings.adminCode || '') !== code) return false;
+      await put(`adminUids/${state.uid}`, true);
+      await patch(`users/${state.uid}`, { role: 'admin' });
+      return true;
+    }
+    try { await store().put(`adminClaims/${state.uid}`, code); }
+    catch { return false; }
+    try {
+      await store().put(`adminUids/${state.uid}`, true);
+      await store().patch(`users/${state.uid}`, { role: 'admin' });
+    } finally {
+      await store().del(`adminClaims/${state.uid}`);
+    }
+    await sync();
+    return true;
+  }
+
+  const isAdmin = () => Boolean(state.db.adminUids?.[state.uid]) || state.db.users?.[state.uid]?.role === 'admin';
+  const userDept = () => state.db.users?.[state.uid]?.department || '';
+  const deptName = (did) => state.db.departments?.[did]?.name || (did === 'all' ? 'All Staff' : 'Unassigned');
+
+  function visibleChannels() {
+    const role = state.db.users?.[state.uid]?.role || '';
+    const broad = isAdmin() || ['front_desk', 'coordinator'].includes(role);
+    return Object.entries(state.db.channels || {})
+      .filter(([, ch]) => broad || ['all', userDept()].includes(ch.department || 'all'))
+      .sort((a, b) => (a[1].department === 'all' ? 0 : 1) - (b[1].department === 'all' ? 0 : 1) || (a[1].name || '').localeCompare(b[1].name || ''));
+  }
+  function visibleDms() {
+    return Object.entries(state.db.dms || {})
+      .filter(([, dm]) => (dm.participants || []).includes(state.uid))
+      .sort((a, b) => String(b[1].createdAt || '').localeCompare(String(a[1].createdAt || '')));
+  }
+  function dmPartner(dm) {
+    const other = (dm.participants || []).find((p) => p !== state.uid);
+    return state.db.users?.[other]?.name || 'Staff member';
+  }
+  function sortedMsgs(map) {
+    return Object.entries(map || {}).sort((a, b) => String(a[1].createdAt || '').localeCompare(String(b[1].createdAt || '')) || a[0].localeCompare(b[0]));
+  }
+
+  // ------------------------------------------------------------------
+  // Rendering
+  // ------------------------------------------------------------------
+  async function sync() {
+    try {
+      state.db = await fetchAll();
+      if (state.mode === 'demo' && !state.uid) state.uid = 'usr_admin';
+      if (state.mode === 'firebase' && state.auth && !state.db.users?.[state.uid]) {
+        const dept = Object.keys(state.db.departments || {}).sort()[0] || '';
+        await store().patch(`users/${state.uid}`, {
+          name: state.auth.displayName || (state.auth.email || 'Staff').split('@')[0],
+          email: state.auth.email, department: dept, role: 'user', active: true, createdAt: nowIso(),
+        });
+        state.db = await fetchAll();
+      }
+      render();
+    } catch (exc) {
+      if (String(exc.message).includes('Session expired') || String(exc.message).includes('INVALID_ID_TOKEN')) {
+        state.auth = null; saveSession({ mode: 'firebase' }); showLogin();
+      } else toast(errMsg(exc));
+    }
+  }
+
+  function render() {
+    const db = state.db;
+    $('schoolName').textContent = db.settings?.schoolName || CFG.schoolName || 'School Staff';
+    $('adminBadge').classList.toggle('hidden', !isAdmin());
+    $('btnAdminPanel').classList.toggle('hidden', !isAdmin());
+    $('btnUnlock').classList.toggle('hidden', isAdmin());
+    $('btnAddChannel').classList.toggle('hidden', !isAdmin());
+    $('btnAnnounce').classList.toggle('hidden', !isAdmin());
+    const me = db.users?.[state.uid] || {};
+    $('userName').textContent = me.name || 'Staff';
+    $('userRole').textContent = `${isAdmin() ? 'Admin • ' : ''}${ROLES[me.role] || 'Staff'} • ${deptName(me.department)}`;
+    const tasks = db.tasks || {};
+    const openCount = Object.values(tasks).filter((t) => t.status !== 'done').length;
+    const mineCount = Object.values(tasks).filter((t) => t.assignedTo === state.uid && t.status !== 'done').length;
+    $('taskCount').textContent = mineCount || openCount;
+    $('sideTaskCount').textContent = mineCount || openCount;
+    $('btnNewTask').classList.toggle('hidden', !canCreateTask(me.role, isAdmin()));
+
+    if (!state.selected || !selectionValid()) {
+      const first = visibleChannels()[0];
+      state.selected = first ? { kind: 'channel', id: first[0] } : null;
+    }
+    renderSidebar();
+    renderChat();
+    renderTasks();
+  }
+
+  function switchView(view) {
+    state.view = view;
+    $('chatView').classList.toggle('hidden', view !== 'chat');
+    $('tasksView').classList.toggle('hidden', view !== 'tasks');
+    $('viewChat').classList.toggle('active', view === 'chat');
+    $('viewTasks').classList.toggle('active', view === 'tasks');
+    $('sideChat').classList.toggle('active', view === 'chat');
+    $('sideTasks').classList.toggle('active', view === 'tasks');
+  }
+
+  function renderTasks() {
+    const db = state.db;
+    const tasks = db.tasks || {};
+    const stats = $('taskStats');
+    stats.innerHTML = Object.entries(TASK_STATUSES)
+      .map(([key, label]) => {
+        const count = Object.values(tasks).filter((t) => t.status === key).length;
+        return `<span class="stat" style="border-color:${STATUS_COLORS[key]}66;color:${STATUS_COLORS[key]}">${escapeHtml(label)}: ${count}</span>`;
+      }).join('');
+    const filter = $('taskFilter').value || 'open';
+    let items = Object.values(tasks);
+    if (filter === 'open') items = items.filter((t) => t.status !== 'done');
+    else if (filter === 'mine') items = items.filter((t) => t.assignedTo === state.uid && t.status !== 'done');
+    else if (filter === 'done') items = items.filter((t) => t.status === 'done');
+    else if (filter === 'issue') items = items.filter((t) => t.status === 'issue');
+    items.sort((a, b) => (a.priority === 'urgent' ? 0 : 1) - (b.priority === 'urgent' ? 0 : 1) || String(a.createdAt).localeCompare(String(b.createdAt)));
+    const list = $('taskList');
+    list.innerHTML = '';
+    if (!items.length) { list.innerHTML = '<p class="empty-chat">No tasks in this view.</p>'; return; }
+    const role = db.users?.[state.uid]?.role || 'user';
+    const admin = isAdmin();
+    for (const task of items) {
+      const status = task.status || 'assigned';
+      const color = STATUS_COLORS[status] || '#64748B';
+      const card = document.createElement('div');
+      card.className = 'task-card' + (task.priority === 'urgent' ? ' urgent' : '');
+      const hist = (task.history || []).slice(-5).reverse().map((h) => `• ${String(h.at || '').slice(0, 16).replace('T', ' ')} — ${h.byName || ''}: ${h.text || ''}`).join('\n');
+      card.innerHTML =
+        `<div class="task-top">${task.priority === 'urgent' ? '<strong style="color:#B91C1C">URGENT</strong>' : ''}` +
+        `<span>${escapeHtml(task.type || 'Task')}</span>` +
+        `<span class="status" style="background:${color}1A;color:${color}">${escapeHtml(TASK_STATUSES[status] || status)}</span></div>` +
+        `<div class="task-title">${escapeHtml(task.title || '')}</div>` +
+        (task.details ? `<div class="task-details">${escapeHtml(task.details)}</div>` : '') +
+        `<div class="task-meta">Assigned: ${escapeHtml(task.assignedToName || 'Open pool')} • Location: ${escapeHtml(task.location || '—')} • By ${escapeHtml(task.createdByName || 'Admin')}, ${escapeHtml(ageText(task.createdAt || ''))}` +
+        (isOverdue(task) ? ' <span class="overdue">• OVERDUE</span>' : '') + '</div>';
+      const actions = document.createElement('div');
+      actions.className = 'task-actions';
+      const addAction = (label, fn, cls = '') => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn small ' + cls; b.textContent = label;
+        b.onclick = () => fn().catch(showErr);
+        actions.appendChild(b);
+      };
+      const setStatus = (next, label) => addAction(label, () => {
+        const patch = { status: next, updatedAt: nowIso() };
+        if (next === 'accepted') patch.acceptedAt = nowIso();
+        if (next === 'done') { patch.completedAt = nowIso(); if (!task.acceptedAt) patch.acceptedAt = nowIso(); }
+        patch.history = [...(task.history || []), { at: nowIso(), by: state.uid, byName: db.users?.[state.uid]?.name || 'Staff', action: next, text: label }];
+        return put(`tasks/${task.id}`, patch);
+      }, 'primary');
+      if (canChangeStatus(task, state.uid, role, admin)) {
+        if (status === 'assigned' || status === 'unassigned') setStatus('accepted', 'Accept');
+        if (status === 'accepted') setStatus('in_progress', 'Start');
+        if (['accepted', 'in_progress', 'issue'].includes(status)) setStatus('done', 'Done');
+        if (!['done', 'issue'].includes(status)) setStatus('issue', 'Report issue', 'danger');
+      }
+      if (canAssignTask(role, admin) && status !== 'done') {
+        addAction('Assign / Reassign', () => showAssignDialog(task));
+      }
+      if (admin) addAction('Delete', () => del(`tasks/${task.id}`), 'danger');
+      addAction('History', () => alert(hist || 'No history yet'));
+      card.appendChild(actions);
+      list.appendChild(card);
+    }
+  }
+
+  function selectionValid() {
+    if (!state.selected) return false;
+    return state.selected.kind === 'channel'
+      ? visibleChannels().some(([id]) => id === state.selected.id)
+      : visibleDms().some(([id]) => id === state.selected.id);
+  }
+
+  function renderSidebar() {
+    const chBox = $('channelList');
+    chBox.innerHTML = '';
+    for (const [id, ch] of visibleChannels()) {
+      const color = ch.type === 'announcement' ? '#818CF8' : (state.db.departments?.[ch.department]?.color || '#64748B');
+      chBox.appendChild(sideItem((ch.type === 'announcement' ? '[A] ' : '') + (ch.name || id), color,
+        state.selected?.kind === 'channel' && state.selected.id === id,
+        () => select('channel', id)));
+    }
+    const dmBox = $('dmList');
+    dmBox.innerHTML = '';
+    for (const [id, dm] of visibleDms()) {
+      dmBox.appendChild(sideItem(dmPartner(dm), '#34D399',
+        state.selected?.kind === 'dm' && state.selected.id === id,
+        () => select('dm', id)));
+    }
+  }
+  function sideItem(label, color, active, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'side-item' + (active ? ' active' : '');
+    btn.innerHTML = `<span class="dot" style="background:${escapeHtml(color)}"></span><span>${escapeHtml(label)}</span>`;
+    btn.addEventListener('click', () => { onClick(); closeDrawer(); });
+    return btn;
+  }
+  function select(kind, id) { state.selected = { kind, id }; render(); $('chatScroll').scrollTop = $('chatScroll').scrollHeight; }
+
+  function renderChat() {
+    const box = $('chatContainer');
+    box.innerHTML = '';
+    const pinnedBar = $('pinnedBar');
+    pinnedBar.classList.add('hidden');
+    $('btnAnnounce').classList.add('hidden');
+    if (!state.selected) {
+      $('headerTitle').textContent = 'No channels yet';
+      $('headerSub').textContent = 'Ask your admin to create channels and departments.';
+      $('headerPill').classList.add('hidden');
+      box.innerHTML = '<p class="empty-chat">No channels to show yet.</p>';
+      return;
+    }
+    const { kind, id } = state.selected;
+    let messages;
+    if (kind === 'channel') {
+      const ch = state.db.channels?.[id] || {};
+      $('headerTitle').textContent = ch.name || id;
+      $('headerSub').textContent = ch.description || '';
+      const pill = $('headerPill');
+      pill.textContent = ch.type === 'announcement' ? 'ANNOUNCEMENT' : deptName(ch.department);
+      pill.classList.remove('hidden');
+      $('btnAnnounce').classList.toggle('hidden', !isAdmin());
+      messages = state.db.messages?.[id] || {};
+      const pinned = sortedMsgs(messages).filter(([, m]) => m.pinned);
+      if (pinned.length) {
+        $('pinnedText').textContent = pinned.slice(0, 3).map(([, m]) => m.text).join('  •  ');
+        pinnedBar.classList.remove('hidden');
+      }
+    } else {
+      const dm = state.db.dms?.[id] || {};
+      $('headerTitle').textContent = dmPartner(dm);
+      $('headerSub').textContent = 'Private conversation';
+      $('headerPill').textContent = 'DIRECT';
+      $('headerPill').classList.remove('hidden');
+      messages = state.db.dmMessages?.[id] || {};
+    }
+    const entries = sortedMsgs(messages);
+    if (!entries.length) box.innerHTML = '<p class="empty-chat">No messages yet. Say hello!</p>';
+    for (const [mid, msg] of entries) {
+      const mine = msg.senderId === state.uid;
+      const isAnn = kind === 'channel' && state.db.channels?.[id]?.type === 'announcement';
+      const row = document.createElement('div');
+      row.className = 'bubble-row' + (mine ? ' mine' : '');
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble' + (mine ? ' mine' : isAnn ? ' announce' : '');
+      const top = document.createElement('div');
+      top.className = 'bubble-top';
+      top.innerHTML = `<span class="sender">${escapeHtml(mine ? 'You' : msg.senderName || 'Staff')}</span>`
+        + (msg.pinned && !isAnn ? '<span class="pin-flag">PINNED</span>' : '')
+        + `<span class="time">${escapeHtml(fmtTime(msg.createdAt))}</span>`;
+      bubble.appendChild(top);
+      const text = document.createElement('div');
+      text.className = 'bubble-text';
+      text.textContent = msg.text || '';
+      bubble.appendChild(text);
+      if (isAdmin() && kind === 'channel') {
+        const acts = document.createElement('div');
+        acts.className = 'bubble-actions';
+        const pinBtn = document.createElement('button');
+        pinBtn.type = 'button';
+        pinBtn.textContent = msg.pinned ? 'Unpin' : 'Pin';
+        pinBtn.onclick = () => patch(`messages/${id}/${mid}`, { pinned: !msg.pinned }).catch(showErr);
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = 'Delete';
+        delBtn.onclick = () => { if (confirm('Delete this message?')) del(`messages/${id}/${mid}`).catch(showErr); };
+        acts.append(pinBtn, delBtn);
+        bubble.appendChild(acts);
+      }
+      row.appendChild(bubble);
+      box.appendChild(row);
+    }
+    $('chatScroll').scrollTop = $('chatScroll').scrollHeight;
+  }
+  function showErr(exc) { toast(errMsg(exc)); }
+
+  // ------------------------------------------------------------------
+  // Login
+  // ------------------------------------------------------------------
+  function showLogin() {
+    $('loginScreen').classList.remove('hidden');
+    $('appShell').classList.add('hidden');
+    $('loginError').textContent = '';
+    const hosted = state.mode === 'hosted';
+    $('hostedLogin').classList.toggle('hidden', !hosted);
+    $('loginSubtitle').textContent = hosted
+      ? 'Choose your staff identity to open the shared school workspace'
+      : 'Sign in with your school staff account';
+    document.querySelectorAll('.tabs, #signInForm, #signUpForm').forEach((el) =>
+      el.classList.toggle('hidden', hosted || el.id === 'signUpForm'));
+    $('upDept').innerHTML = '<option value="">Unassigned</option>' + Object.entries(state.db.departments || {})
+      .map(([id, d]) => `<option value="${escapeHtml(id)}">${escapeHtml(d.name || id)}</option>`).join('');
+    if (hosted) {
+      const staff = Object.entries(state.db.users || {}).filter(([, u]) => u.active !== false)
+        .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
+      $('hostedUser').innerHTML = staff.map(([id, u]) =>
+        `<option value="${escapeHtml(id)}" ${id === state.uid ? 'selected' : ''}>${escapeHtml(u.name || id)} — ${escapeHtml(ROLES[u.role] || 'Staff')}</option>`).join('');
+    }
+  }
+  $('hostedContinue').onclick = () => {
+    state.uid = $('hostedUser').value;
+    saveSession({ ...sessionBase(), uid: state.uid });
+    showApp();
+  };
+  function showApp() {
+    $('loginScreen').classList.add('hidden');
+    $('appShell').classList.remove('hidden');
+    sync();
+    if (!state.poll) state.poll = setInterval(sync, 3000);
+  }
+
+  $('tabSignIn').onclick = () => {
+    $('tabSignIn').classList.add('active'); $('tabSignUp').classList.remove('active');
+    $('signInForm').classList.remove('hidden'); $('signUpForm').classList.add('hidden');
+    $('loginError').textContent = '';
+  };
+  $('tabSignUp').onclick = () => {
+    $('tabSignUp').classList.add('active'); $('tabSignIn').classList.remove('active');
+    $('signUpForm').classList.remove('hidden'); $('signInForm').classList.add('hidden');
+    $('loginError').textContent = '';
+  };
+  $('signInForm').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const data = await authReq('accounts:signInWithPassword', {
+        email: $('inEmail').value.trim(), password: $('inPassword').value, returnSecureToken: true
+      });
+      storeAuth(data);
+      state.uid = data.localId;
+      showApp();
+    } catch (exc) { $('loginError').textContent = errMsg(exc); }
+  };
+  $('signUpForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('upName').value.trim();
+    const department = $('upDept').value;
+    try {
+      const data = await authReq('accounts:signUp', {
+        email: $('upEmail').value.trim(), password: $('upPassword').value, returnSecureToken: true
+      });
+      storeAuth({ ...data, displayName: name });
+      state.uid = data.localId;
+      await authReq('accounts:update', { idToken: state.auth.idToken, displayName: name, returnSecureToken: true });
+      await store().patch(`users/${state.uid}`, {
+        name, email: state.auth.email, department, role: 'user', active: true, createdAt: nowIso(),
+      });
+      showApp();
+    } catch (exc) { $('loginError').textContent = errMsg(exc); }
+  };
+
+  // ------------------------------------------------------------------
+  // Composer & navigation
+  // ------------------------------------------------------------------
+  $('composer').onsubmit = async (e) => {
+    e.preventDefault();
+    const input = $('messageInput');
+    const text = input.value.trim();
+    if (!text || !state.selected) return;
+    input.value = '';
+    const me = state.db.users?.[state.uid] || {};
+    const msg = { id: uid('msg'), text, senderId: state.uid, senderName: me.name || 'Staff', createdAt: nowIso(), pinned: false };
+    try {
+      if (state.selected.kind === 'channel') await put(`messages/${state.selected.id}/${msg.id}`, msg);
+      else await put(`dmMessages/${state.selected.id}/${msg.id}`, msg);
+    } catch (exc) { input.value = text; showErr(exc); }
+  };
+  $('messageInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); }
+  });
+
+  $('openDrawer').onclick = () => { $('sidebar').classList.add('open'); $('backdrop').classList.remove('hidden'); };
+  function closeDrawer() { $('sidebar').classList.remove('open'); $('backdrop').classList.add('hidden'); }
+  $('closeDrawer').onclick = closeDrawer;
+  $('backdrop').onclick = closeDrawer;
+
+  $('btnAnnounce').onclick = async () => {
+    const text = prompt('Announcement text:');
+    if (!text || !text.trim()) return;
+    let target = state.selected?.kind === 'channel' && state.db.channels[state.selected.id]?.type === 'announcement'
+      ? state.selected.id
+      : Object.entries(state.db.channels || {}).find(([, c]) => c.type === 'announcement' && c.department === 'all')?.[0];
+    if (!target) { toast('Create an announcement channel in the Admin Panel first.'); return; }
+    const me = state.db.users?.[state.uid] || {};
+    const msg = { id: uid('msg'), text: text.trim(), senderId: state.uid, senderName: me.name || 'Admin', createdAt: nowIso(), pinned: true };
+    try { await put(`messages/${target}/${msg.id}`, msg); } catch (exc) { showErr(exc); }
+  };
+
+  $('btnNewDm').onclick = () => {
+    const choices = Object.entries(state.db.users || {}).filter(([id, u]) => id !== state.uid && u.active !== false);
+    if (!choices.length) { toast('No other staff members yet.'); return; }
+    const target = prompt('Direct message with which staff member?\n' + choices.map(([id, u], i) => `${i + 1}. ${u.name || id}`).join('\n'), '1');
+    const idx = parseInt(target, 10) - 1;
+    if (!choices[idx]) return;
+    const other = choices[idx][0];
+    const existing = Object.entries(state.db.dms || {}).find(([, dm]) =>
+      (dm.participants || []).includes(state.uid) && (dm.participants || []).includes(other));
+    const task = async () => {
+      const dmId = existing ? existing[0] : uid('dm');
+      if (!existing) await put(`dms/${dmId}`, { participants: [state.uid, other], createdAt: nowIso() });
+      select('dm', dmId);
+    };
+    task().catch(showErr);
+  };
+
+  $('btnAddChannel').onclick = () => showAdminPanel('Channels');
+
+  $('btnUnlock').onclick = async () => {
+    const code = prompt(`Enter the admin secret code${state.mode === 'demo' ? ` (demo: ${CFG.demoAdminCode})` : ''}:`);
+    if (code === null) return;
+    try {
+      if (await claimAdmin(code.trim())) toast('Admin access unlocked.');
+      else toast('Incorrect admin code.');
+    } catch (exc) { showErr(exc); }
+  };
+
+  $('btnAdminPanel').onclick = () => showAdminPanel('Staff');
+
+  $('btnMenu').onclick = () => {
+    const items = [];
+    if (state.mode === 'demo') {
+      for (const [id, u] of Object.entries(state.db.users || {})) {
+        items.push({ label: `Act as: ${u.name || id}`, fn: () => {
+          state.uid = id; state.selected = null; localStorage.setItem(SESSION_KEY, JSON.stringify({ mode: 'demo', uid: id })); sync();
+        }});
+      }
+      items.push({ label: 'Reset demo data', fn: async () => {
+        if (!confirm('Restore the original sample school data?')) return;
+        await localStore.reset(); state.uid = 'usr_admin'; state.selected = null; sync();
+      }});
+    } else if (state.mode === 'hosted') {
+      items.push({ label: 'Switch staff member', fn: () => {
+        state.uid = ''; saveSession({ mode: 'hosted' }); showLogin();
+      }});
+      items.push({ label: `Admin code: ${CFG.demoAdminCode || 'ADMIN123'}`, fn: () => {
+        alert('Admin secret code (also used on the desktop app): ' + (CFG.demoAdminCode || 'ADMIN123'));
+      }});
+    } else {
+      items.push({ label: 'Sign out', fn: () => {
+        state.auth = null; saveSession({ mode: 'firebase' }); if (state.poll) clearInterval(state.poll);
+        state.poll = null; showLogin();
+      }});
+    }
+    if (state.mode !== 'hosted') {
+      items.push({ label: state.mode === 'demo' ? 'Switch to Firebase mode' : 'Demo mode info', fn: () => {
+        alert(state.mode === 'demo'
+          ? 'Paste your Firebase keys into web/config.js (the desktop Settings screen can do this automatically), then reload to sync with staff phones and PCs.'
+          : 'Live mode: this app shares data with your desktop app through Firebase Realtime Database.');
+      }});
+    }
+    openMenu(items);
+  };
+
+  function openMenu(items) {
+    const root = $('modalRoot');
+    root.innerHTML = '';
+    root.classList.remove('hidden');
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.style.maxWidth = '340px';
+    const head = document.createElement('div');
+    head.className = 'modal-head';
+    head.innerHTML = '<h2>Options</h2>';
+    head.appendChild(closeBtn(() => root.classList.add('hidden')));
+    box.appendChild(head);
+    const body = document.createElement('div');
+    body.className = 'modal-body';
+    for (const item of items) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn full'; b.textContent = item.label;
+      b.onclick = () => { root.classList.add('hidden'); item.fn(); };
+      body.appendChild(b);
+    }
+    box.appendChild(body);
+    root.appendChild(box);
+  }
+  function closeBtn(fn) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'icon-btn'; b.textContent = '✕'; b.onclick = fn;
+    return b;
+  }
+
+  // ------------------------------------------------------------------
+  // Dispatch actions
+  // ------------------------------------------------------------------
+  $('viewChat').onclick = () => switchView('chat');
+  $('viewTasks').onclick = () => switchView('tasks');
+  $('sideChat').onclick = () => { switchView('chat'); closeDrawer(); };
+  $('sideTasks').onclick = () => { switchView('tasks'); closeDrawer(); };
+  $('taskFilter').onchange = renderTasks;
+  $('btnNewTask').onclick = () => showNewTaskDialog();
+
+  function openFormModal(title, fieldsHtml, onSubmit) {
+    const root = $('modalRoot');
+    root.classList.remove('hidden');
+    root.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.style.maxWidth = '460px';
+    const head = document.createElement('div');
+    head.className = 'modal-head';
+    head.innerHTML = `<h2>${escapeHtml(title)}</h2>`;
+    head.appendChild(closeBtn(() => root.classList.add('hidden')));
+    box.appendChild(head);
+    const body = document.createElement('div');
+    body.className = 'modal-body';
+    const form = document.createElement('form');
+    form.className = 'form-fields';
+    form.innerHTML = fieldsHtml;
+    const bar = document.createElement('div');
+    bar.className = 'row';
+    const save = document.createElement('button');
+    save.type = 'submit'; save.className = 'btn primary'; save.textContent = 'Save';
+    bar.appendChild(save);
+    form.appendChild(bar);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      try { await onSubmit(form); root.classList.add('hidden'); } catch (exc) { showErr(exc); }
+    };
+    body.appendChild(form);
+    box.appendChild(body);
+    root.appendChild(box);
+    form.querySelector('input')?.focus();
+  }
+
+  function showNewTaskDialog() {
+    const staffOptions = Object.entries(state.db.users || {})
+      .filter(([, u]) => u.active !== false)
+      .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)))
+      .map(([id, u]) => `<option value="${escapeHtml(id)}">${escapeHtml(u.name || id)} — ${escapeHtml(ROLES[u.role] || 'Staff')}</option>`).join('');
+    openFormModal('New dispatch task', `
+      <label>Task<input name="title" required placeholder="e.g. Call Aarav to front office"></label>
+      <label>Type<select name="type">${TASK_TYPES.map((t) => `<option>${escapeHtml(t)}</option>`).join('')}</select></label>
+      <label>Assign to<select name="assignee"><option value="">Unassigned (open pool)</option>${staffOptions}</select></label>
+      <label>Location<input name="location" placeholder="Room / class / gate"></label>
+      <label>Priority<select name="priority"><option value="normal">Normal</option><option value="urgent">Urgent</option></select></label>
+      <label>Details<textarea name="details" placeholder="Any extra instructions..."></textarea></label>
+    `, async (form) => {
+      const f = new FormData(form);
+      const assignee = String(f.get('assignee') || '');
+      const me = state.db.users?.[state.uid] || {};
+      const t = nowIso();
+      const task = {
+        id: uid('task'), title: String(f.get('title')).trim(),
+        details: String(f.get('details') || '').trim(), type: String(f.get('type')),
+        location: String(f.get('location') || '').trim(), priority: String(f.get('priority')),
+        createdBy: state.uid, createdByName: me.name || 'Admin',
+        assignedTo: assignee, assignedToName: state.db.users?.[assignee]?.name || '',
+        status: assignee ? 'assigned' : 'unassigned',
+        createdAt: t, updatedAt: t, acceptedAt: '', completedAt: '',
+        history: [{ at: t, by: state.uid, byName: me.name || 'Admin', action: 'created', text: 'Task created' }],
+      };
+      await put(`tasks/${task.id}`, task);
+      toast('Task created.');
+    });
+  }
+
+  function showAssignDialog(task) {
+    const staffOptions = Object.entries(state.db.users || {})
+      .filter(([, u]) => u.active !== false)
+      .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)))
+      .map(([id, u]) => `<option value="${escapeHtml(id)}" ${id === task.assignedTo ? 'selected' : ''}>${escapeHtml(u.name || id)} — ${escapeHtml(ROLES[u.role] || 'Staff')}</option>`).join('');
+    openFormModal('Assign task', `
+      <p class="hint">${escapeHtml(task.title)}</p>
+      <label>Assign to<select name="assignee"><option value="">Unassigned (open pool)</option>${staffOptions}</select></label>
+    `, async (form) => {
+      const assignee = String(new FormData(form).get('assignee') || '');
+      const name = state.db.users?.[assignee]?.name || '';
+      const me = state.db.users?.[state.uid] || {};
+      await put(`tasks/${task.id}`, {
+        assignedTo: assignee, assignedToName: name,
+        status: assignee ? 'assigned' : 'unassigned', updatedAt: nowIso(),
+        history: [...(task.history || []), { at: nowIso(), by: state.uid, byName: me.name || 'Admin', action: 'assigned', text: `Assigned to ${name || 'open pool'}` }],
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Admin panel
+  // ------------------------------------------------------------------
+  const TABS = ['Staff', 'Departments', 'Channels', 'Announcements', 'Security'];
+  function showAdminPanel(tab = 'Staff') {
+    const root = $('modalRoot');
+    root.classList.remove('hidden');
+    root.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'modal';
+    const head = document.createElement('div');
+    head.className = 'modal-head';
+    head.innerHTML = '<h2>Administration</h2>';
+    head.appendChild(closeBtn(() => root.classList.add('hidden')));
+    box.appendChild(head);
+    const tabBar = document.createElement('div');
+    tabBar.className = 'modal-tabs';
+    const body = document.createElement('div');
+    body.className = 'modal-body';
+    for (const name of TABS) {
+      const t = document.createElement('button');
+      t.type = 'button'; t.textContent = name; t.className = name === tab ? 'active' : '';
+      t.onclick = () => {
+        [...tabBar.children].forEach((x) => x.classList.remove('active'));
+        t.classList.add('active');
+        renderTab(body, name);
+      };
+      tabBar.appendChild(t);
+    }
+    box.append(tabBar, body);
+    root.appendChild(box);
+    renderTab(body, tab);
+  }
+
+  function renderTab(body, tab) {
+    body.innerHTML = '';
+    const db = state.db;
+    const addCard = (title, meta, buttons) => {
+      const row = document.createElement('div');
+      row.className = 'list-card';
+      const info = document.createElement('div');
+      info.innerHTML = `<div>${escapeHtml(title)}</div><div class="meta">${escapeHtml(meta || '')}</div>`;
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      for (const [label, cls, fn] of buttons) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn small ' + cls; b.textContent = label; b.onclick = fn;
+        actions.appendChild(b);
+      }
+      row.append(info, actions);
+      body.appendChild(row);
+    };
+    const wrap = (title, controls, rows) => {
+      const h = document.createElement('div');
+      h.className = 'row';
+      h.innerHTML = `<strong style="flex:1">${escapeHtml(title)}</strong>`;
+      for (const [label, cls, fn] of controls) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn small ' + cls; b.textContent = label; b.onclick = fn;
+        h.appendChild(b);
+      }
+      body.appendChild(h);
+      rows();
+    };
+    const run = (fn) => () => { try { fn().catch(showErr); } catch (e) { showErr(e); } };
+
+    if (tab === 'Staff') {
+      const roleKeys = Object.keys(ROLES);
+      wrap('Staff members', [['Add', 'primary', () => {
+        const name = prompt('Staff member full name:');
+        if (!name || !name.trim()) return;
+        const deptIds = Object.keys(db.departments || {});
+        const dept = deptIds.length ? prompt('Department number:\n0. Unassigned\n' + deptIds.map((d, i) => `${i + 1}. ${db.departments[d].name}`).join('\n'), '0') : '0';
+        const idx = parseInt(dept, 10) - 1;
+        const roleChoice = prompt('Job role:\n' + roleKeys.map((r, i) => `${i + 1}. ${ROLES[r]}`).join('\n'), '4');
+        const jobRole = roleKeys[parseInt(roleChoice, 10) - 1] || 'teacher';
+        let userId;
+        if (state.mode === 'demo') userId = uid('usr');
+        else {
+          userId = prompt('Firebase Auth UID (Firebase Console > Authentication > Users):');
+          if (!userId || !userId.trim()) return;
+          userId = userId.trim();
+        }
+        run(() => put(`users/${userId}`, {
+          name: name.trim(), email: '', department: deptIds[idx] || '',
+          role: jobRole, active: true, createdAt: nowIso(),
+        }))();
+      }]], () => {
+        Object.entries(db.users || {}).forEach(([id, u]) => {
+          addCard(u.name || id, `${deptName(u.department)} • ${ROLES[u.role] || 'Staff'} • ${db.adminUids?.[id] ? 'Admin' : 'User'} • ${u.active === false ? 'Disabled' : 'Active'}`, [
+            ['Dept', '', run(async () => {
+              const ids = Object.keys(db.departments || {});
+              const choice = prompt('Assign department:\n0. Unassigned\n' + ids.map((d, i) => `${i + 1}. ${db.departments[d].name}`).join('\n'), '0');
+              const idx = parseInt(choice, 10) - 1;
+              await patch(`users/${id}`, { department: ids[idx] || '' });
+            })],
+            ['Role', '', run(async () => {
+              const choice = prompt('Job role:\n' + roleKeys.map((r, i) => `${i + 1}. ${ROLES[r]}`).join('\n'),
+                String(roleKeys.indexOf(u.role) + 1 || 4));
+              const jobRole = roleKeys[parseInt(choice, 10) - 1];
+              if (jobRole) await patch(`users/${id}`, { role: jobRole });
+            })],
+            [db.adminUids?.[id] ? 'Revoke admin' : 'Grant admin', '', run(async () => {
+              if (db.adminUids?.[id]) await del(`adminUids/${id}`);
+              else await put(`adminUids/${id}`, true);
+            })],
+            [u.active === false ? 'Enable' : 'Disable', '', run(() => patch(`users/${id}`, { active: u.active === false }))],
+            ['Remove', 'danger', run(async () => {
+              if (!confirm(`Remove ${u.name || id}?`)) return;
+              await del(`users/${id}`); await del(`adminUids/${id}`);
+            })],
+          ]);
+        });
+      });
+    } else if (tab === 'Departments') {
+      wrap('Departments', [['Add', 'primary', () => {
+        const name = prompt('Department name:');
+        if (!name || !name.trim()) return;
+        const colors = ['#4F46E5', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
+        run(() => put(`departments/${slug(name)}_${uid('d').slice(-4)}`, {
+          name: name.trim(), color: colors[Object.keys(db.departments || {}).length % colors.length],
+          description: '', createdAt: nowIso(),
+        }))();
+      }]], () => {
+        Object.entries(db.departments || {}).forEach(([id, d]) => {
+          const count = Object.values(db.users || {}).filter((u) => u.department === id).length;
+          addCard(d.name || id, `${count} staff`, [
+            ['Rename', '', run(async () => {
+              const name = prompt('New name:', d.name || id);
+              if (name && name.trim()) await patch(`departments/${id}`, { name: name.trim() });
+            })],
+            ['Delete', 'danger', run(async () => {
+              if (!confirm(`Delete ${d.name} and its channels?`)) return;
+              await del(`departments/${id}`);
+              for (const [cid, ch] of Object.entries(db.channels || {})) {
+                if (ch.department === id) { await del(`channels/${cid}`); await del(`messages/${cid}`); }
+              }
+              for (const [uid0, u] of Object.entries(db.users || {})) {
+                if (u.department === id) await patch(`users/${uid0}`, { department: '' });
+              }
+            })],
+          ]);
+        });
+      });
+    } else if (tab === 'Channels') {
+      wrap('Channels', [['Add', 'primary', () => {
+        const name = prompt('Channel name:');
+        if (!name || !name.trim()) return;
+        const scope = prompt('Scope: 0 = All Staff\n' + Object.keys(db.departments || {}).map((d, i) => `${i + 1}. ${db.departments[d].name}`).join('\n'), '0');
+        const type = confirm('Is this an Announcement channel? (OK = Announcement, Cancel = Discussion)') ? 'announcement' : 'discussion';
+        const ids = ['all', ...Object.keys(db.departments || {})];
+        run(() => put(`channels/${slug(name)}_${uid('c').slice(-4)}`, {
+          name: name.trim(), department: ids[parseInt(scope, 10)] || 'all', type, description: '', createdAt: nowIso(),
+        }))();
+      }]], () => {
+        Object.entries(db.channels || {}).forEach(([id, ch]) => {
+          addCard((ch.type === 'announcement' ? '[A] ' : '') + (ch.name || id),
+            `${deptName(ch.department)} • ${ch.type === 'announcement' ? 'Announcement' : 'Discussion'}`, [
+              ['Type', '', run(() => patch(`channels/${id}`, { type: ch.type === 'announcement' ? 'discussion' : 'announcement' }))],
+              ['Delete', 'danger', run(async () => {
+                if (!confirm(`Delete ${ch.name} and all its messages?`)) return;
+                await del(`channels/${id}`); await del(`messages/${id}`);
+              })],
+            ]);
+        });
+      });
+    } else if (tab === 'Announcements') {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const input = document.createElement('input');
+      input.placeholder = 'Broadcast an official notice...';
+      const send = document.createElement('button');
+      send.type = 'button'; send.className = 'btn primary'; send.textContent = 'Broadcast';
+      send.onclick = run(async () => {
+        const text = input.value.trim();
+        if (!text) return;
+        const target = Object.entries(db.channels || {}).find(([, c]) => c.type === 'announcement' && c.department === 'all')?.[0];
+        if (!target) { toast('Create an announcement channel first.'); return; }
+        const me = db.users?.[state.uid] || {};
+        await put(`messages/${target}/${uid('msg')}`, {
+          text, senderId: state.uid, senderName: me.name || 'Admin', createdAt: nowIso(), pinned: true,
+        });
+        input.value = '';
+      });
+      row.append(input, send);
+      body.appendChild(row);
+      const all = [];
+      Object.entries(db.messages || {}).forEach(([cid, msgs]) => {
+        const isAnn = db.channels?.[cid]?.type === 'announcement';
+        Object.entries(msgs || {}).forEach(([mid, m]) => { if (isAnn || m.pinned) all.push([cid, mid, m]); });
+      });
+      for (const [cid, mid, m] of all) {
+        addCard(m.text, `${db.channels?.[cid]?.name || cid} • ${m.senderName || ''}`, [
+          [m.pinned ? 'Unpin' : 'Pin', '', run(() => patch(`messages/${cid}/${mid}`, { pinned: !m.pinned }))],
+          ['Delete', 'danger', run(() => del(`messages/${cid}/${mid}`))],
+        ]);
+      }
+    } else if (tab === 'Security') {
+      const hint = document.createElement('p');
+      hint.className = 'hint';
+      hint.textContent = 'The admin secret code unlocks admin tools on any device where it is entered. Change it if it may have been shared.';
+      body.appendChild(hint);
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'btn primary'; btn.textContent = 'Change admin secret code';
+      btn.onclick = () => {
+        const code = prompt('New admin secret code (at least 4 characters):');
+        if (!code || code.trim().length < 4) return;
+        run(() => setupAdminCode(code.trim()))();
+      };
+      body.appendChild(btn);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Startup
+  // ------------------------------------------------------------------
+  async function init() {
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+    if (state.mode === 'demo') {
+      state.uid = loadSession().uid || 'usr_admin';
+      state.db = await fetchAll();
+      showApp();
+    } else if (state.mode === 'hosted') {
+      const sess = loadSession();
+      state.db = await fetchAll().catch(() => emptyDb());
+      if (sess.uid && state.db.users?.[sess.uid]) {
+        state.uid = sess.uid;
+        showApp();
+      } else {
+        showLogin();
+      }
+    } else {
+      const sess = loadSession();
+      if (sess.auth?.idToken) {
+        state.auth = sess.auth;
+        state.uid = sess.auth.localId;
+      }
+      state.db = await fetchAll().catch(() => emptyDb());
+      await showLogin();
+    }
+  }
+  init();
+})();

@@ -1,0 +1,11 @@
+{
+  "name": "Staff Connect",
+  "short_name": "Staff Connect",
+  "description": "Department-based communication for school staff",
+  "start_url": "index.html",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#111827",
+  "orientation": "portrait-primary",
+  "icons": []
+}
