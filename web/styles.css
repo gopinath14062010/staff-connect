@@ -41,6 +41,32 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-w
 .form { display: flex; flex-direction: column; gap: 12px; }
 .error { color: #B91C1C; font-size: 12px; margin-top: 10px; min-height: 16px; }
 
+/* Profile landing (hosted mode) */
+.profile-screen { min-height: 100%; padding: 28px 18px 40px; background: linear-gradient(145deg,#0F172A,#312E81 65%,#4338CA); overflow-y: auto; }
+.profile-wrap { width: 100%; max-width: 880px; margin: 0 auto; }
+.profile-head { display: flex; align-items: center; gap: 14px; color: #FFF; margin-bottom: 24px; }
+.profile-head .brand-mark { width: 54px; height: 54px; font-size: 17px; flex: none; box-shadow: 0 8px 20px rgba(0,0,0,.25); }
+.profile-head h1 { margin: 0; font-size: 24px; letter-spacing: -.3px; }
+.profile-head p { margin: 3px 0 0; color: #C7D2FE; font-size: 13px; }
+.profile-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.profile-card {
+  border: none; text-align: left; cursor: pointer; background: #FFF; border-radius: 16px;
+  padding: 20px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 12px 30px rgba(0,0,0,.18);
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.profile-card:hover { transform: translateY(-3px); box-shadow: 0 18px 40px rgba(0,0,0,.26); }
+.profile-icon { width: 48px; height: 48px; border-radius: 13px; display: grid; place-items: center; font-size: 24px; color: #FFF; }
+.profile-title { font-size: 17px; font-weight: 700; color: var(--ink); }
+.profile-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.profile-go { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--accent); }
+.credential-card { max-width: 420px; margin: 0 auto; background: #FFF; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+.credential-card h2 { margin: 14px 0 4px; font-size: 20px; }
+.credential-card .hint { margin: 0 0 16px; }
+.credential-card .form { gap: 14px; }
+.profile-foot { max-width: 620px; margin: 22px auto 0; text-align: center; color: #C7D2FE; font-size: 11px; line-height: 1.5; }
+.profile-screen .error { text-align: center; color: #FECACA; font-size: 13px; }
+.profile-screen .btn.full { max-width: 420px; margin: 10px auto 0; display: block; }
+
 /* Shell */
 .app-shell { display: flex; height: 100%; overflow: hidden; }
 .sidebar { width: 272px; flex: none; background: var(--side); color: #CBD5E1; display: flex; flex-direction: column; padding: 16px 12px 12px; }

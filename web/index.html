@@ -32,15 +32,34 @@
         <label>Department<select id="upDept"></select></label>
         <button class="btn primary full" type="submit">Create account</button>
       </form>
-      <div id="hostedLogin" class="form hidden">
-        <label>Choose your staff identity
-          <select id="hostedUser"></select>
-        </label>
-        <p class="hint">Task permissions follow your role. Admin access can be unlocked on any device with the admin secret code.</p>
-        <button id="hostedContinue" class="btn primary full" type="button">Continue</button>
-        <button id="hostedRetry" class="btn full hidden" type="button">Retry connection</button>
-      </div>
       <p id="loginError" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Profile landing + staff username/password sign-in (hosted mode) -->
+  <section id="profileScreen" class="profile-screen hidden">
+    <div class="profile-wrap">
+      <div class="profile-head">
+        <div class="brand-mark">SC</div>
+        <div>
+          <h1 id="profileSchool">Staff Connect</h1>
+          <p id="profileTagline">Choose your profile to sign in</p>
+        </div>
+      </div>
+      <div id="profileCards" class="profile-cards"></div>
+      <div id="credentialCard" class="credential-card hidden">
+        <button id="profileBack" class="btn small" type="button">← All profiles</button>
+        <h2 id="credentialTitle">Sign in</h2>
+        <p class="hint" id="credentialHint">Enter the username and password assigned by your admin.</p>
+        <form id="credentialForm" class="form">
+          <label>Username<input id="loginUsername" type="text" autocomplete="username" required placeholder="Assigned by admin"></label>
+          <label>Password<input id="loginPassword" type="password" autocomplete="current-password" required placeholder="Your password"></label>
+          <button class="btn primary full" type="submit">Sign in</button>
+        </form>
+      </div>
+      <p id="profileError" class="error"></p>
+      <button id="hostedRetry" class="btn full hidden" type="button">Retry connection</button>
+      <p class="profile-foot">Admin sets every staff username and password. Sign in with the Office &amp; Admin profile using username <b>admin</b> and your secret code.</p>
     </div>
   </section>
 

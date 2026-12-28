@@ -35,7 +35,13 @@ Demo mode comes preloaded with 5 departments, 7 channels, 10 staff across all pr
 - **GitHub repo:** `https://github.com/gopinath14062010/staff-connect`
 - **Render dashboard:** https://dashboard.render.com/web/srv-dcp5ivmi0phs73bttpjg
 
-Share the live URL with staff. On Android Chrome: **⋮ → Add to Home screen**. To unlock admin on the web: **⋮ → Unlock admin with code** → enter `ADMIN123`.
+**Sign-in on the main page:**
+1. Staff see five profile cards — **Front Desk**, **Office & Admin**, **Teacher**, **Transport**, **Security**.
+2. They tap their profile, then enter the **username and password** assigned by the admin.
+3. **Admin:** choose **Office & Admin**, enter username `admin` and the secret code `ADMIN123` (set by you via `STAFF_ADMIN_CODE` in `deploy_keys.env`, or changed live from **Admin panel → Security → Change admin secret code**).
+4. Admin assigns or resets any staff login from **Admin panel (⋮ / shield icon) → Staff → Set login**, or when adding a new staff member. Starter logins seeded for testing: `frontdesk`/`office123`, `office`/`office123`, `security`/`security123`, `transport`/`transport123`, `teacher1`…`teacher4`/`teacher123` — change these before giving the app to staff.
+
+Share the live URL with staff. On Android Chrome: **⋮ → Add to Home screen**.
 
 `render.yaml` is a Render Blueprint that deploys the entire web app + API (`server.py`) with a managed **PostgreSQL** database (`DATABASE_URL`). Data persists across restarts and deploys, and staff on phones and PCs sync within ~3 seconds.
 

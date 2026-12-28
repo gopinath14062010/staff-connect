@@ -20,10 +20,27 @@ class HostedServerTests(unittest.TestCase):
         self.old_store = server.store
         server.store = server.SharedDB(os.path.join(self.tmp.name, "hosted_db.json"))
         self.client = TestClient(server.app)
+        r = self.client.post("/api/login", json={
+            "profile": "office", "username": "admin", "password": DEMO_ADMIN_CODE,
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        self.tokens = {"usr_admin": r.json()["token"]}
 
     def tearDown(self):
         server.store = self.old_store
         self.tmp.cleanup()
+
+    def auth_for(self, uid="usr_admin"):
+        if uid not in self.tokens:
+            username, password = server.DEFAULT_CREDENTIALS[uid]
+            db = server.store.snapshot()
+            profile = next(p["id"] for p in server.PROFILES
+                           if server.profile_matches(db, db["users"][uid], p["id"]))
+            r = self.client.post("/api/login", json={
+                "profile": profile, "username": username, "password": password})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.tokens[uid] = r.json()["token"]
+        return {"Authorization": "Bearer " + self.tokens[uid]}
 
     def act(self, op, path, value=None, uid="usr_admin", code=None):
         payload = {"op": op, "path": path, "uid": uid}
@@ -31,7 +48,7 @@ class HostedServerTests(unittest.TestCase):
             payload["value"] = value
         if code is not None:
             payload["code"] = code
-        return self.client.post("/api/action", json=payload)
+        return self.client.post("/api/action", json=payload, headers=self.auth_for(uid))
 
     def test_static_and_config(self):
         self.assertIn("Staff Connect", self.client.get("/").text)
@@ -39,7 +56,7 @@ class HostedServerTests(unittest.TestCase):
         self.assertIn('"mode": "hosted"', cfg_js)
         self.assertNotIn(DEMO_ADMIN_CODE, cfg_js)
         self.assertTrue(self.client.get("/api/health").json()["ok"])
-        self.assertGreaterEqual(len(self.client.get("/api/state").json()["tasks"]), 4)
+        self.assertGreaterEqual(len(self.client.get("/api/state", headers=self.auth_for()).json()["tasks"]), 4)
 
     def test_admin_code_claim(self):
         r = self.act("claim_admin", "", uid="usr_math", code="WRONG")
@@ -80,7 +97,64 @@ class HostedServerTests(unittest.TestCase):
         self.assertEqual(self.act("put", "messages/ch_general/m1", msg, uid="usr_math").status_code, 200)
         self.assertEqual(self.act("del", "messages/ch_general/m1", uid="usr_math").status_code, 403)
         self.assertEqual(self.act("del", "messages/ch_general/m1", uid="usr_admin").status_code, 200)
-        self.assertNotIn("m1", self.client.get("/api/state").json()["messages"]["ch_general"])
+        self.assertNotIn("m1", self.client.get("/api/state", headers=self.auth_for()).json()["messages"]["ch_general"])
+
+    def test_login_profiles_and_token_required(self):
+        self.assertEqual(self.client.get("/api/state").status_code, 401)
+        self.assertEqual(self.client.post("/api/action", json={"op": "put", "path": "settings/schoolName"}).status_code, 401)
+        profiles = self.client.get("/api/profiles").json()["profiles"]
+        self.assertEqual([p["id"] for p in profiles],
+                         ["front_desk", "office", "teacher", "transport", "security"])
+
+        good = self.client.post("/api/login", json={
+            "profile": "security", "username": "security", "password": "security123"})
+        self.assertEqual(good.status_code, 200, good.text)
+        self.assertEqual(good.json()["uid"], "usr_gate")
+        self.assertNotIn("credentials", good.json()["db"])
+        self.assertNotIn("adminCode", good.json()["db"]["settings"])
+        gate_auth = {"Authorization": "Bearer " + good.json()["token"]}
+
+        wrong_profile = self.client.post("/api/login", json={
+            "profile": "teacher", "username": "security", "password": "security123"})
+        self.assertEqual(wrong_profile.status_code, 403)
+        wrong_pwd = self.client.post("/api/login", json={
+            "profile": "security", "username": "security", "password": "nope"})
+        self.assertEqual(wrong_pwd.status_code, 401)
+        bad_admin = self.client.post("/api/login", json={
+            "profile": "office", "username": "admin", "password": "nope"})
+        self.assertEqual(bad_admin.status_code, 401)
+
+    def test_admin_assigns_staff_credentials(self):
+        r = self.act("put", "credentials/usr_gate",
+                     {"username": "gatechief", "password": "newpass99"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("credentials", r.json()["db"])
+        self.assertEqual(r.json()["db"]["users"]["usr_gate"]["username"], "gatechief")
+
+        old = self.client.post("/api/login", json={
+            "profile": "security", "username": "security", "password": "security123"})
+        self.assertEqual(old.status_code, 401)
+        new = self.client.post("/api/login", json={
+            "profile": "security", "username": "gatechief", "password": "newpass99"})
+        self.assertEqual(new.status_code, 200)
+        self.assertEqual(new.json()["uid"], "usr_gate")
+
+        non_admin = {"Authorization": "Bearer " + new.json()["token"]}
+        forbid = self.client.post("/api/action", json={
+            "op": "put", "path": "credentials/usr_gate",
+            "value": {"username": "hacked", "password": "hacked"}}, headers=non_admin)
+        self.assertEqual(forbid.status_code, 403)
+
+    def test_admin_can_change_admin_code_from_app(self):
+        r = self.act("set_admin_code", "", value="NEWOWNER99")
+        self.assertEqual(r.status_code, 200)
+        old = self.client.post("/api/login", json={
+            "profile": "office", "username": "admin", "password": DEMO_ADMIN_CODE})
+        self.assertEqual(old.status_code, 401)
+        new = self.client.post("/api/login", json={
+            "profile": "office", "username": "admin", "password": "NEWOWNER99"})
+        self.assertEqual(new.status_code, 200)
+        self.assertTrue(new.json()["isAdmin"])
 
 
 class FakePostgresTests(unittest.TestCase):

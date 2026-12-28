@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import secrets
 import threading
 
 from fastapi import FastAPI, HTTPException, Request
@@ -31,6 +32,86 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "hosted_db.json")
 ADMIN_CODE = os.environ.get("STAFF_ADMIN_CODE") or DEMO_ADMIN_CODE
 
+# Profile cards shown on the landing page. Each profile maps to staff roles.
+PROFILES = [
+    {"id": "front_desk", "label": "Front Desk", "icon": "🛎️", "color": "#F59E0B",
+     "desc": "Reception, visitors and calls", "roles": ["front_desk"]},
+    {"id": "office", "label": "Office & Admin", "icon": "🏢", "color": "#4F46E5",
+     "desc": "Coordinator, office staff and admin", "roles": ["admin", "coordinator"]},
+    {"id": "teacher", "label": "Teacher", "icon": "📚", "color": "#10B981",
+     "desc": "Faculty and department staff", "roles": ["teacher"]},
+    {"id": "transport", "label": "Transport", "icon": "🚶", "color": "#0EA5E9",
+     "desc": "Peon, runner and dispatch", "roles": ["peon"]},
+    {"id": "security", "label": "Security", "icon": "🛡️", "color": "#EF4444",
+     "desc": "Gate security and campus safety", "roles": ["gate"]},
+]
+PROFILE_BY_ID = {p["id"]: p for p in PROFILES}
+
+# Starter credentials; the admin can change or replace these from the Staff panel.
+DEFAULT_CREDENTIALS = {
+    "usr_office": ("frontdesk", "office123"),
+    "usr_coord": ("office", "office123"),
+    "usr_math": ("teacher1", "teacher123"),
+    "usr_sci": ("teacher2", "teacher123"),
+    "usr_eng": ("teacher3", "teacher123"),
+    "usr_it": ("teacher4", "teacher123"),
+    "usr_peon1": ("transport", "transport123"),
+    "usr_peon2": ("suresh", "transport123"),
+    "usr_gate": ("security", "security123"),
+}
+
+
+def public_snapshot(db: dict) -> dict:
+    """Strip private password hashes, admin code hash, and login sessions."""
+    out = copy.deepcopy(db)
+    out.pop("credentials", None)
+    out.pop("sessions", None)
+    out.get("settings", {}).pop("adminCode", None)
+    return out
+
+
+def norm_username(value: str) -> str:
+    return str(value or "").strip().lower()
+
+
+def set_credentials(db: dict, uid_: str, username: str, password: str) -> None:
+    """Admin operation: assign or reset a staff login (hashed, never plaintext)."""
+    name = norm_username(username)
+    pwd = str(password or "")
+    if not name or len(name) < 2:
+        raise HTTPException(status_code=400, detail="Username must be at least 2 characters")
+    if name == "admin":
+        raise HTTPException(status_code=400, detail="'admin' is reserved for the admin code login")
+    if len(pwd) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
+    for other_uid, cred in db.get("credentials", {}).items():
+        if other_uid != uid_ and cred.get("username") == name:
+            raise HTTPException(status_code=409, detail="That username is already assigned to another staff member")
+    db.setdefault("credentials", {})[uid_] = {"username": name, **hash_code(pwd)}
+    if uid_ in db.get("users", {}):
+        db["users"][uid_]["username"] = name
+
+
+def ensure_schema(db: dict) -> dict:
+    """Add login credentials/sessions to databases created before staff logins."""
+    db.setdefault("sessions", {})
+    creds = db.setdefault("credentials", {})
+    for uid_, (username, password) in DEFAULT_CREDENTIALS.items():
+        if uid_ in db.get("users", {}) and uid_ not in creds:
+            set_credentials(db, uid_, username, password)
+    return db
+
+
+def profile_matches(db: dict, user: dict, profile: str) -> bool:
+    spec = PROFILE_BY_ID.get(profile)
+    if not spec:
+        return False
+    role = user.get("role", "")
+    if role in spec["roles"]:
+        return True
+    # Office profile also includes any staff member in the Administration department.
+    return profile == "office" and user.get("department") == "dept_office"
+
 
 class SharedDB:
     def __init__(self, path: str = DB_PATH):
@@ -47,7 +128,7 @@ class SharedDB:
                 if isinstance(data, dict) and data.get("version") == DB_VERSION and "users" in data:
                     base = empty_db()
                     base.update(data)
-                    return base
+                    return ensure_schema(base)
             except (OSError, ValueError):
                 pass
         db = _seed()
@@ -80,6 +161,11 @@ def _seed() -> dict:
     db = demo_seed()
     db["settings"]["adminCode"] = hash_code(ADMIN_CODE)
     db["settings"]["schoolName"] = os.environ.get("STAFF_SCHOOL_NAME", "Greenwood School")
+    db["users"]["usr_admin"]["username"] = "admin"
+    db["credentials"] = {}
+    for uid_, (username, password) in DEFAULT_CREDENTIALS.items():
+        set_credentials(db, uid_, username, password)
+    db["sessions"] = {}
     return db
 
 
@@ -111,7 +197,7 @@ class PostgresDB:
             data = json.loads(data)
         base = empty_db()
         base.update(data or {})
-        return base
+        return ensure_schema(base)
 
     def snapshot(self) -> dict:
         with self._connect() as conn:
@@ -121,7 +207,7 @@ class PostgresDB:
             data = json.loads(data)
         base = empty_db()
         base.update(data or {})
-        return base
+        return ensure_schema(base)
 
     def update(self, fn):
         with self._connect() as conn:
@@ -150,12 +236,11 @@ def is_admin(db: dict, uid: str) -> bool:
     return bool(db.get("adminUids", {}).get(uid)) or db.get("users", {}).get(uid, {}).get("role") == "admin"
 
 
-def apply_action(body: dict) -> dict:
+def apply_action(body: dict, actor: str) -> dict:
     op = body.get("op")
     path = str(body.get("path", "")).strip("/")
     parts = [p for p in path.split("/") if p]
     value = body.get("value")
-    actor = str(body.get("uid", ""))
     code = str(body.get("code", ""))
 
     def handler(db: dict):
@@ -172,7 +257,33 @@ def apply_action(body: dict) -> dict:
 
         if not me:
             raise HTTPException(status_code=401, detail="Select a staff identity first")
+
+        if op == "set_admin_code":
+            if not admin:
+                raise HTTPException(status_code=403, detail="Only admins can change the admin code")
+            new_code = str(value or "")
+            if len(new_code) < 4:
+                raise HTTPException(status_code=400, detail="Admin code must be at least 4 characters")
+            db["settings"]["adminCode"] = hash_code(new_code)
+            return "ok"
+
         root = parts[0] if parts else ""
+
+        if root == "credentials":
+            if not admin:
+                raise HTTPException(status_code=403, detail="Only admins can assign staff logins")
+            target = parts[1] if len(parts) > 1 else ""
+            if target not in db.get("users", {}):
+                raise HTTPException(status_code=404, detail="Staff member not found")
+            if op == "del":
+                db.get("credentials", {}).pop(target, None)
+                db["users"][target].pop("username", None)
+            elif op == "put":
+                payload = dict(value or {})
+                set_credentials(db, target, payload.get("username", ""), payload.get("password", ""))
+            else:
+                raise HTTPException(status_code=400, detail="Invalid credentials operation")
+            return "ok"
 
         if root == "adminUids":
             if not admin:
@@ -224,6 +335,7 @@ def apply_action(body: dict) -> dict:
             uid_ = parts[1] if len(parts) > 1 else ""
             if op == "del":
                 db["users"].pop(uid_, None)
+                db["credentials"].pop(uid_, None)
                 db["adminUids"].pop(uid_, None)
                 for dm_id, dm in list(db["dms"].items()):
                     if uid_ in dm.get("participants", []):
@@ -237,6 +349,13 @@ def apply_action(body: dict) -> dict:
                             t["status"] = "unassigned"
             else:
                 patch = dict(value or {})
+                new_username = patch.pop("username", None)
+                new_password = patch.pop("password", None)
+                if new_username is not None:
+                    patch["username"] = norm_username(new_username)
+                if new_password:
+                    current = db.get("credentials", {}).get(uid_, {}).get("username", "")
+                    set_credentials(db, uid_, new_username or current, new_password)
                 if "isAdmin" in patch:
                     if patch.pop("isAdmin"):
                         db["adminUids"][uid_] = True
@@ -313,11 +432,22 @@ def apply_action(body: dict) -> dict:
 
     try:
         result, snapshot = store.update(handler)
-        return {"ok": True, "result": result, "db": snapshot}
+        return {"ok": True, "result": result, "db": public_snapshot(snapshot)}
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+def session_uid(request: Request) -> str:
+    header = request.headers.get("Authorization", "")
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if not token:
+        raise HTTPException(status_code=401, detail="Please sign in first")
+    session = store.snapshot().get("sessions", {}).get(token)
+    if not session:
+        raise HTTPException(status_code=401, detail="Session expired — please sign in again")
+    return str(session["uid"])
 
 
 @app.get("/api/health")
@@ -330,15 +460,71 @@ def config():
     return {"mode": "hosted", "schoolName": store.snapshot()["settings"].get("schoolName", "School Staff"), "roles": ROLES}
 
 
+@app.get("/api/profiles")
+def profiles():
+    return {"profiles": PROFILES, "schoolName": store.snapshot()["settings"].get("schoolName", "School Staff")}
+
+
+@app.post("/api/login")
+async def login(request: Request):
+    body = await request.json()
+    profile = str(body.get("profile", ""))
+    username = norm_username(body.get("username", ""))
+    password = str(body.get("password", ""))
+    if profile not in PROFILE_BY_ID:
+        raise HTTPException(status_code=400, detail="Choose a profile first")
+
+    def resolve(db: dict) -> str:
+        if username == "admin":
+            if profile != "office":
+                raise HTTPException(status_code=403, detail="Choose the Office & Admin profile to sign in as admin")
+            if not verify_code(password, db["settings"].get("adminCode")):
+                raise HTTPException(status_code=401, detail="Incorrect admin secret code")
+            return next((u for u, val in db.get("users", {}).items()
+                         if val.get("role") == "admin" and val.get("active", True)), "usr_admin")
+        uid_ = next((u for u, c in db.get("credentials", {}).items() if c.get("username") == username), "")
+        cred = db.get("credentials", {}).get(uid_)
+        if not cred or not verify_code(password, cred):
+            raise HTTPException(status_code=401, detail="Incorrect username or password")
+        user = db.get("users", {}).get(uid_)
+        if not user or user.get("active", True) is False:
+            raise HTTPException(status_code=401, detail="This staff account is disabled")
+        if not profile_matches(db, user, profile):
+            raise HTTPException(status_code=403, detail="These credentials do not belong to the selected profile")
+        return uid_
+
+    def issue_session(db: dict):
+        actor = resolve(db)
+        token = secrets.token_urlsafe(32)
+        db.setdefault("sessions", {})[token] = {"uid": actor, "createdAt": now_iso()}
+        return actor, token
+
+    (actor, token), _ = store.update(issue_session)
+    snap = store.snapshot()
+    return {"ok": True, "token": token, "uid": actor, "db": public_snapshot(snap),
+            "isAdmin": bool(snap.get("adminUids", {}).get(actor))}
+
+
+@app.post("/api/logout")
+async def logout(request: Request):
+    header = request.headers.get("Authorization", "")
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if token:
+        store.update(lambda db: db.get("sessions", {}).pop(token, None))
+    return {"ok": True}
+
+
 @app.get("/api/state")
-def state():
-    return store.snapshot()
+def state(request: Request):
+    session_uid(request)
+    return public_snapshot(store.snapshot())
 
 
 @app.post("/api/action")
 async def action(request: Request):
+    actor = session_uid(request)
     body = await request.json()
-    return apply_action(body)
+    return apply_action(body, actor)
 
 
 @app.get("/config.js")

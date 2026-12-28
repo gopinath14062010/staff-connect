@@ -34,6 +34,9 @@
       : (CFG.mode === 'firebase' && CFG.firebase.apiKey && CFG.firebase.databaseURL ? 'firebase' : 'demo'),
     db: emptyDb(),
     uid: '',
+    token: '',      // hosted session token
+    profile: '',    // selected profile card
+    profiles: [],
     auth: null,
     selected: null, // { kind: 'channel'|'dm', id }
     view: 'chat',
@@ -294,9 +297,14 @@
     del: (path) => fbReq('DELETE', path),
   };
 
+  const hostedHeaders = () => ({
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ' + state.token,
+  });
+
   async function hostedAction(op, path, value) {
     const r = await fetch('/api/action', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: hostedHeaders(),
       body: JSON.stringify({ op, path, value, uid: state.uid }),
     });
     const data = await r.json().catch(() => ({}));
@@ -309,7 +317,7 @@
       // Render's free web service takes ~1 minute to wake after idle spin-down.
       for (let attempt = 0; attempt < 18; attempt++) {
         try {
-          const r = await fetch('/api/state');
+          const r = await fetch('/api/state', { headers: hostedHeaders() });
           if (r.ok) return Object.assign(emptyDb(), await r.json());
           if (r.status < 500) throw new Error(`Server error (${r.status})`);
         } catch (exc) {
@@ -347,7 +355,7 @@
   async function claimAdmin(code) {
     if (state.mode === 'hosted') {
       const r = await fetch('/api/action', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: hostedHeaders(),
         body: JSON.stringify({ op: 'claim_admin', code, uid: state.uid }),
       });
       const data = await r.json().catch(() => ({}));
@@ -639,32 +647,118 @@
   // Login
   // ------------------------------------------------------------------
   function showLogin() {
+    if (state.mode === 'hosted') { showProfileScreen(); return; }
+    $('profileScreen').classList.add('hidden');
     $('loginScreen').classList.remove('hidden');
     $('appShell').classList.add('hidden');
     $('loginError').textContent = '';
-    $('hostedRetry').classList.add('hidden');
-    const hosted = state.mode === 'hosted';
-    $('hostedLogin').classList.toggle('hidden', !hosted);
-    $('loginSubtitle').textContent = hosted
-      ? 'Choose your staff identity to open the shared school workspace'
-      : 'Sign in with your school staff account';
+    $('loginSubtitle').textContent = 'Sign in with your school staff account';
     document.querySelectorAll('.tabs, #signInForm, #signUpForm').forEach((el) =>
-      el.classList.toggle('hidden', hosted || el.id === 'signUpForm'));
+      el.classList.toggle('hidden', el.id === 'signUpForm'));
     $('upDept').innerHTML = '<option value="">Unassigned</option>' + Object.entries(state.db.departments || {})
       .map(([id, d]) => `<option value="${escapeHtml(id)}">${escapeHtml(d.name || id)}</option>`).join('');
-    if (hosted) {
-      const staff = Object.entries(state.db.users || {}).filter(([, u]) => u.active !== false)
-        .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
-      $('hostedUser').innerHTML = staff.map(([id, u]) =>
-        `<option value="${escapeHtml(id)}" ${id === state.uid ? 'selected' : ''}>${escapeHtml(u.name || id)} — ${escapeHtml(ROLES[u.role] || 'Staff')}</option>`).join('');
-    }
   }
-  $('hostedContinue').onclick = () => {
-    state.uid = $('hostedUser').value;
-    saveSession({ ...sessionBase(), uid: state.uid });
-    showApp();
+
+  const FALLBACK_PROFILES = [
+    { id: 'front_desk', label: 'Front Desk', icon: '🛎️', color: '#F59E0B', desc: 'Reception, visitors and calls' },
+    { id: 'office', label: 'Office & Admin', icon: '🏢', color: '#4F46E5', desc: 'Coordinator, office staff and admin' },
+    { id: 'teacher', label: 'Teacher', icon: '📚', color: '#10B981', desc: 'Faculty and department staff' },
+    { id: 'transport', label: 'Transport', icon: '🚶', color: '#0EA5E9', desc: 'Peon, runner and dispatch' },
+    { id: 'security', label: 'Security', icon: '🛡️', color: '#EF4444', desc: 'Gate security and campus safety' },
+  ];
+
+  async function showProfileScreen() {
+    $('loginScreen').classList.add('hidden');
+    $('appShell').classList.add('hidden');
+    $('profileScreen').classList.remove('hidden');
+    $('profileError').textContent = '';
+    $('hostedRetry').classList.add('hidden');
+    $('credentialCard').classList.add('hidden');
+    $('profileCards').classList.remove('hidden');
+    $('profileSchool').textContent = state.db.settings?.schoolName || CFG.schoolName || 'Staff Connect';
+    if (!state.profiles.length) {
+      try {
+        const r = await fetch('/api/profiles');
+        if (r.ok) {
+          const data = await r.json();
+          state.profiles = data.profiles || FALLBACK_PROFILES;
+          $('profileSchool').textContent = data.schoolName || $('profileSchool').textContent;
+        } else throw new Error('Cannot reach server');
+      } catch {
+        state.profiles = FALLBACK_PROFILES;
+        $('profileError').textContent = 'Server is waking up — please tap Retry connection in a moment.';
+        $('hostedRetry').classList.remove('hidden');
+      }
+    }
+    renderProfileCards();
+  }
+
+  function renderProfileCards() {
+    $('profileCards').innerHTML = (state.profiles.length ? state.profiles : FALLBACK_PROFILES).map((p) => `
+      <button class="profile-card" type="button" data-profile="${escapeHtml(p.id)}">
+        <div class="profile-icon" style="background:${escapeHtml(p.color || '#4F46E5')}">${escapeHtml(p.icon || '👤')}</div>
+        <div class="profile-title">${escapeHtml(p.label)}</div>
+        <div class="profile-desc">${escapeHtml(p.desc || '')}</div>
+        <div class="profile-go">Sign in →</div>
+      </button>`).join('');
+    $('profileCards').querySelectorAll('.profile-card').forEach((card) => {
+      card.onclick = () => openCredentials(card.dataset.profile);
+    });
+  }
+
+  function openCredentials(profileId) {
+    const p = (state.profiles.length ? state.profiles : FALLBACK_PROFILES)
+      .find((x) => x.id === profileId) || FALLBACK_PROFILES[0];
+    state.profile = profileId;
+    $('profileError').textContent = '';
+    $('credentialTitle').textContent = `${p.icon || ''} ${p.label} sign in`;
+    $('credentialHint').textContent = profileId === 'office'
+      ? 'Enter your office username and password, or username admin with the secret code.'
+      : 'Enter the username and password assigned to you by the admin.';
+    $('profileCards').classList.add('hidden');
+    $('credentialCard').classList.remove('hidden');
+    $('loginUsername').value = '';
+    $('loginPassword').value = '';
+    $('loginUsername').focus();
+  }
+
+  $('profileBack').onclick = () => {
+    $('credentialCard').classList.add('hidden');
+    $('profileCards').classList.remove('hidden');
+    $('profileError').textContent = '';
   };
-  $('hostedRetry').onclick = () => location.reload();
+  $('credentialForm').onsubmit = async (e) => {
+    e.preventDefault();
+    $('profileError').textContent = '';
+    const btn = $('credentialForm').querySelector('button[type="submit"]');
+    btn.disabled = true; btn.textContent = 'Signing in…';
+    try {
+      const r = await fetch('/api/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: state.profile,
+          username: $('loginUsername').value.trim(),
+          password: $('loginPassword').value,
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.detail || `Sign in failed (${r.status})`);
+      state.token = data.token;
+      state.uid = data.uid;
+      state.db = data.db;
+      saveSession({ ...sessionBase(), token: state.token, uid: state.uid, profile: state.profile });
+      $('credentialCard').classList.add('hidden');
+      showApp();
+    } catch (exc) {
+      $('profileError').textContent = errMsg(exc);
+    } finally {
+      btn.disabled = false; btn.textContent = 'Sign in';
+    }
+  };
+  $('hostedRetry').onclick = () => {
+    state.profiles = [];
+    showProfileScreen();
+  };
   function showApp() {
     $('loginScreen').classList.add('hidden');
     $('appShell').classList.remove('hidden');
@@ -791,8 +885,13 @@
         await localStore.reset(); state.uid = 'usr_admin'; state.selected = null; sync();
       }});
     } else if (state.mode === 'hosted') {
-      items.push({ label: 'Switch staff member', fn: () => {
-        state.uid = ''; saveSession({ mode: 'hosted' }); showLogin();
+      items.push({ label: 'Sign out / switch profile', fn: async () => {
+        if (state.poll) clearInterval(state.poll);
+        state.poll = null;
+        fetch('/api/logout', { method: 'POST', headers: hostedHeaders() }).catch(() => {});
+        state.token = ''; state.uid = ''; state.selected = null;
+        saveSession({ mode: 'hosted' });
+        showProfileScreen();
       }});
       items.push({ label: 'Unlock admin with code', fn: () => $('btnUnlock').click() });
     } else {
@@ -1012,19 +1111,35 @@
         const roleChoice = prompt('Job role:\n' + roleKeys.map((r, i) => `${i + 1}. ${ROLES[r]}`).join('\n'), '4');
         const jobRole = roleKeys[parseInt(roleChoice, 10) - 1] || 'teacher';
         let userId;
+        let login = {};
         if (state.mode === 'demo') userId = uid('usr');
-        else {
+        else if (state.mode === 'hosted') {
+          const username = prompt('Login username (used on the sign-in screen):');
+          if (!username || !username.trim()) return;
+          const password = prompt('Login password (at least 4 characters):');
+          if (!password || password.length < 4) return;
+          userId = 'usr_' + slug(username);
+          login = { username: username.trim(), password };
+        } else {
           userId = prompt('Firebase Auth UID (Firebase Console > Authentication > Users):');
           if (!userId || !userId.trim()) return;
           userId = userId.trim();
         }
         run(() => put(`users/${userId}`, {
           name: name.trim(), email: '', department: deptIds[idx] || '',
-          role: jobRole, active: true, createdAt: nowIso(),
+          role: jobRole, active: true, createdAt: nowIso(), ...login,
         }))();
       }]], () => {
         Object.entries(db.users || {}).forEach(([id, u]) => {
-          addCard(u.name || id, `${deptName(u.department)} • ${ROLES[u.role] || 'Staff'} • ${db.adminUids?.[id] ? 'Admin' : 'User'} • ${u.active === false ? 'Disabled' : 'Active'}`, [
+          addCard(u.name || id, `${deptName(u.department)} • ${ROLES[u.role] || 'Staff'}${u.username ? ' • login: ' + u.username : ''} • ${db.adminUids?.[id] ? 'Admin' : 'User'} • ${u.active === false ? 'Disabled' : 'Active'}`, [
+            ...(state.mode === 'hosted' ? [['Set login', '', run(async () => {
+              const username = prompt(`Login username for ${u.name || id}:`, u.username || '');
+              if (!username || !username.trim()) return;
+              const password = prompt(`New password for ${u.name || id} (at least 4 characters):`);
+              if (!password || password.length < 4) return;
+              await put(`credentials/${id}`, { username: username.trim(), password });
+              toast('Login updated.');
+            })]] : []),
             ['Dept', '', run(async () => {
               const ids = Object.keys(db.departments || {});
               const choice = prompt('Assign department:\n0. Unassigned\n' + ids.map((d, i) => `${i + 1}. ${db.departments[d].name}`).join('\n'), '0');
@@ -1142,7 +1257,9 @@
       btn.onclick = () => {
         const code = prompt('New admin secret code (at least 4 characters):');
         if (!code || code.trim().length < 4) return;
-        run(() => setupAdminCode(code.trim()))();
+        run(() => state.mode === 'hosted'
+          ? hostedAction('set_admin_code', '', code.trim()).then(() => toast('Admin code updated.'))
+          : setupAdminCode(code.trim()))();
       };
       body.appendChild(btn);
     }
@@ -1161,21 +1278,20 @@
       showApp();
     } else if (state.mode === 'hosted') {
       const sess = loadSession();
-      try {
-        state.db = await fetchAll();
-      } catch (exc) {
-        state.db = emptyDb();
-        showLogin();
-        $('loginError').textContent = errMsg(exc);
-        $('hostedRetry').classList.remove('hidden');
-        return;
+      state.token = sess.token || '';
+      state.uid = sess.uid || '';
+      state.profile = sess.profile || '';
+      if (state.token) {
+        try {
+          state.db = await fetchAll();
+          if (state.uid && state.db.users?.[state.uid]) { showApp(); return; }
+        } catch { /* token expired or server waking — fall back to profile screen */ }
+        state.token = '';
+        state.uid = '';
+        saveSession({ ...sessionBase() });
       }
-      if (sess.uid && state.db.users?.[sess.uid]) {
-        state.uid = sess.uid;
-        showApp();
-      } else {
-        showLogin();
-      }
+      state.db = emptyDb();
+      showProfileScreen();
     } else {
       const sess = loadSession();
       if (sess.auth?.idToken) {
