@@ -35,7 +35,9 @@ class HostedServerTests(unittest.TestCase):
 
     def test_static_and_config(self):
         self.assertIn("Staff Connect", self.client.get("/").text)
-        self.assertIn('"mode": "hosted"', self.client.get("/config.js").text)
+        cfg_js = self.client.get("/config.js").text
+        self.assertIn('"mode": "hosted"', cfg_js)
+        self.assertNotIn(DEMO_ADMIN_CODE, cfg_js)
         self.assertTrue(self.client.get("/api/health").json()["ok"])
         self.assertGreaterEqual(len(self.client.get("/api/state").json()["tasks"]), 4)
 

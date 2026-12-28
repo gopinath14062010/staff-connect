@@ -100,20 +100,31 @@ def ensure_github_repo(token: str) -> tuple[str, str]:
     return username, url
 
 
+def unwrap(item, key: str) -> dict:
+    """Render API returns either {'<key>': {...}} or the object directly."""
+    return item[key] if isinstance(item, dict) and key in item else item
+
+
 def render_deploy(token: str, repo_url: str):
     owners = rnd_call(token, "GET", "/owners")
     if not owners.ok:
         raise SystemExit(f"Render auth failed: {owners.status_code} {owners.text[:300]}")
-    owner_id = owners.json()[0]["owner"]["id"]
+    owner_data = owners.json()
+    owner_list = owner_data if isinstance(owner_data, list) else owner_data.get("owners", [owner_data])
+    owner_id = unwrap(owner_list[0], "owner")["id"]
 
-    services = rnd_call(token, "GET", f"/services?ownerId={owner_id}").json()
-    svc = next((s["service"] for s in services if s["service"]["name"] == "staff-connect"), None)
+    services_data = rnd_call(token, "GET", f"/services?ownerId={owner_id}").json()
+    service_list = services_data if isinstance(services_data, list) else services_data.get("services", [])
+    svc = next((unwrap(s, "service") for s in service_list
+                if unwrap(s, "service").get("name") == "staff-connect"), None)
     if svc:
-        print(f"[3/5] Render service already exists: {svc['serviceDetails'].get('url')}")
+        print(f"[3/5] Render service already exists: {svc.get('serviceDetails', {}).get('url')}")
     else:
         # Create free Postgres
-        dbs = rnd_call(token, "GET", f"/postgres?ownerId={owner_id}").json()
-        db = next((d["postgres"] for d in dbs if d["postgres"]["name"] == "staff-connect-db"), None)
+        dbs_data = rnd_call(token, "GET", f"/postgres?ownerId={owner_id}").json()
+        db_list = dbs_data if isinstance(dbs_data, list) else dbs_data.get("postgres", [])
+        db = next((unwrap(d, "postgres") for d in db_list
+                   if unwrap(d, "postgres").get("name") == "staff-connect-db"), None)
         if db is None:
             print("[3/5] Creating Render Postgres (free, expires after 30 days)...")
             r = rnd_call(token, "POST", "/postgres", {
@@ -123,17 +134,19 @@ def render_deploy(token: str, repo_url: str):
             })
             if not r.ok:
                 raise SystemExit(f"Postgres creation failed: {r.status_code} {r.text[:400]}")
-            db = r.json()["postgres"]
+            db = unwrap(r.json(), "postgres")
         db_id = db["id"]
         for _ in range(60):
-            info = rnd_call(token, "GET", f"/postgres/{db_id}").json()["postgres"]
+            info = unwrap(rnd_call(token, "GET", f"/postgres/{db_id}").json(), "postgres")
             if info["status"] == "available":
                 break
             time.sleep(5)
         conn = rnd_call(token, "GET", f"/postgres/{db_id}/connection-info")
         if not conn.ok:
             raise SystemExit(f"Could not get DB connection string: {conn.status_code} {conn.text[:300]}")
-        db_url = conn.json()["externalConnectionString"]
+        conn_info = conn.json()
+        # Internal private-network URL avoids external SSL issues on Render.
+        db_url = conn_info.get("internalConnectionString") or conn_info["externalConnectionString"]
 
         print("[4/5] Creating Render Web Service (free)...")
         r = rnd_call(token, "POST", "/services", {
@@ -146,9 +159,11 @@ def render_deploy(token: str, repo_url: str):
                 "runtime": "python",
                 "plan": "free",
                 "region": "singapore",
-                "buildCommand": "pip install -r requirements-web.txt",
-                "startCommand": "uvicorn server:app --host 0.0.0.0 --port $PORT",
                 "healthCheckPath": "/api/health",
+                "envSpecificDetails": {
+                    "buildCommand": "pip install -r requirements-web.txt",
+                    "startCommand": "uvicorn server:app --host 0.0.0.0 --port $PORT",
+                },
             },
             "envVars": [
                 {"key": "DATABASE_URL", "value": db_url},

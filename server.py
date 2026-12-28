@@ -346,7 +346,6 @@ def web_config():
     cfg = {
         "mode": "hosted",
         "schoolName": store.snapshot()["settings"].get("schoolName", "School Staff"),
-        "demoAdminCode": ADMIN_CODE,
         "firebase": {"apiKey": "", "databaseURL": "", "projectId": ""},
     }
     return Response("window.STAFF_CONNECT_CONFIG = " + json.dumps(cfg) + ";\n", media_type="application/javascript")

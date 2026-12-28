@@ -782,9 +782,7 @@
       items.push({ label: 'Switch staff member', fn: () => {
         state.uid = ''; saveSession({ mode: 'hosted' }); showLogin();
       }});
-      items.push({ label: `Admin code: ${CFG.demoAdminCode || 'ADMIN123'}`, fn: () => {
-        alert('Admin secret code (also used on the desktop app): ' + (CFG.demoAdminCode || 'ADMIN123'));
-      }});
+      items.push({ label: 'Unlock admin with code', fn: () => $('btnUnlock').click() });
     } else {
       items.push({ label: 'Sign out', fn: () => {
         state.auth = null; saveSession({ mode: 'firebase' }); if (state.poll) clearInterval(state.poll);
