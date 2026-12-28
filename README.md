@@ -28,7 +28,14 @@ Demo mode comes preloaded with 5 departments, 7 channels, 10 staff across all pr
 
 ---
 
-## 1b. Host on Render (permanent public web URL)
+## 1b. Host on Render (LIVE NOW)
+
+- **Live app URL:** `https://staff-connect-bv7i.onrender.com`
+- **Admin secret code:** `ADMIN123` (set `STAFF_ADMIN_CODE` in `D:\Temp\opencode\deploy_keys.env` and rerun `python deploy_render.py` to change it)
+- **GitHub repo:** `https://github.com/gopinath14062010/staff-connect`
+- **Render dashboard:** https://dashboard.render.com/web/srv-dcp5ivmi0phs73bttpjg
+
+Share the live URL with staff. On Android Chrome: **⋮ → Add to Home screen**. To unlock admin on the web: **⋮ → Unlock admin with code** → enter `ADMIN123`.
 
 `render.yaml` is a Render Blueprint that deploys the entire web app + API (`server.py`) with a managed **PostgreSQL** database (`DATABASE_URL`). Data persists across restarts and deploys, and staff on phones and PCs sync within ~3 seconds.
 

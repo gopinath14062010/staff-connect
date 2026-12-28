@@ -175,17 +175,25 @@ def render_deploy(token: str, repo_url: str):
             raise SystemExit(f"Service creation failed: {r.status_code} {r.text[:400]}")
         svc = r.json()["service"]
 
+    sid = svc["id"]
     url = svc.get("serviceDetails", {}).get("url", "")
-    print(f"[5/5] Waiting for deploy... {url}")
+    print(f"[5/5] Deploying and waiting... {url}")
+    trigger = rnd_call(token, "POST", f"/services/{sid}/deploys")
+    if not trigger.ok:
+        raise SystemExit(f"Deploy trigger failed: {trigger.status_code} {trigger.text[:300]}")
     for _ in range(60):
-        try:
-            health = requests.get(url.rstrip("/") + "/api/health", timeout=5)
-            if health.ok:
-                print("\nLIVE: " + url)
-                print("Admin code: " + ADMIN_CODE)
-                return
-        except requests.RequestException:
-            pass
+        deploys = rnd_call(token, "GET", f"/services/{sid}/deploys?limit=1").json()
+        status = unwrap(deploys[0], "deploy")["status"] if deploys else ""
+        if status == "live":
+            try:
+                if requests.get(url.rstrip("/") + "/api/health", timeout=10).ok:
+                    print("\nLIVE: " + url)
+                    print("Admin code: " + ADMIN_CODE)
+                    return
+            except requests.RequestException:
+                pass
+        elif status in ("update_failed", "build_failed"):
+            raise SystemExit("Render deploy failed — check " + svc.get("dashboardUrl", "https://dashboard.render.com"))
         time.sleep(10)
     print("Deploy still building — check " + svc.get("dashboardUrl", "https://dashboard.render.com"))
 
