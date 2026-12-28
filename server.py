@@ -252,7 +252,6 @@ def apply_action(body: dict, actor: str) -> dict:
             if not me or not verify_code(code, db["settings"].get("adminCode")):
                 raise HTTPException(status_code=403, detail="Incorrect admin secret code")
             db["adminUids"][actor] = True
-            me["role"] = "admin"
             return "claimed"
 
         if not me:
@@ -480,8 +479,10 @@ async def login(request: Request):
                 raise HTTPException(status_code=403, detail="Choose the Office & Admin profile to sign in as admin")
             if not verify_code(password, db["settings"].get("adminCode")):
                 raise HTTPException(status_code=401, detail="Incorrect admin secret code")
+            if "usr_admin" in db.get("users", {}):
+                return "usr_admin"
             return next((u for u, val in db.get("users", {}).items()
-                         if val.get("role") == "admin" and val.get("active", True)), "usr_admin")
+                         if db.get("adminUids", {}).get(u) or val.get("role") == "admin"), "")
         uid_ = next((u for u, c in db.get("credentials", {}).items() if c.get("username") == username), "")
         cred = db.get("credentials", {}).get(uid_)
         if not cred or not verify_code(password, cred):
