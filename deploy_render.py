@@ -1,0 +1,185 @@
+"""One-command deploy of Staff Connect to Render.com.
+
+Requires:
+  GITHUB_TOKEN    - GitHub classic PAT with 'repo' scope
+  RENDER_API_KEY  - Render account API key (Dashboard -> Account Settings -> API Keys)
+
+Put them in environment variables, or in D:\\Temp\\opencode\\deploy_keys.env:
+  GITHUB_TOKEN=ghp_...
+  RENDER_API_KEY=rnd_...
+
+Run: python deploy_render.py
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+
+import requests
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+KEY_FILE = r"D:\Temp\opencode\deploy_keys.env"
+REPO_NAME = "staff-connect"
+ADMIN_CODE = os.environ.get("STAFF_ADMIN_CODE") or "ADMIN123"
+SCHOOL_NAME = os.environ.get("STAFF_SCHOOL_NAME") or "Greenwood School"
+GH = "https://api.github.com"
+RENDER = "https://api.render.com/v1"
+
+
+def load_keys() -> tuple[str, str]:
+    gh = os.environ.get("GITHUB_TOKEN", "")
+    rnd = os.environ.get("RENDER_API_KEY", "")
+    if (not gh or not rnd) and os.path.exists(KEY_FILE):
+        with open(KEY_FILE, "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if "=" in line and not line.startswith("#"):
+                    key, value = line.split("=", 1)
+                    if key.strip() == "GITHUB_TOKEN" and not gh:
+                        gh = value.strip().strip('"').strip("'")
+                    elif key.strip() == "RENDER_API_KEY" and not rnd:
+                        rnd = value.strip().strip('"').strip("'")
+    if not gh or not rnd:
+        raise SystemExit(
+            "Missing tokens. Set GITHUB_TOKEN and RENDER_API_KEY in the environment,\n"
+            f"or save them to {KEY_FILE} (see top of deploy_render.py)."
+        )
+    return gh, rnd
+
+
+def gh_call(token: str, method: str, path: str, payload: dict | None = None) -> requests.Response:
+    return requests.request(
+        method, GH + path,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        json=payload, timeout=30,
+    )
+
+
+def rnd_call(token: str, method: str, path: str, payload: dict | None = None) -> requests.Response:
+    return requests.request(
+        method, RENDER + path,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
+                 "Content-Type": "application/json"},
+        json=payload, timeout=30,
+    )
+
+
+def ensure_github_repo(token: str) -> tuple[str, str]:
+    user = gh_call(token, "GET", "/user")
+    if not user.ok:
+        raise SystemExit(f"GitHub auth failed: {user.status_code} {user.text[:200]}")
+    username = user.json()["login"]
+    r = gh_call(token, "GET", f"/repos/{username}/{REPO_NAME}")
+    if r.status_code == 404:
+        # Public so Render can clone it without a GitHub OAuth connection.
+        # No secrets live in the repo (config.json is gitignored).
+        r = gh_call(token, "POST", "/user/repos", {
+            "name": REPO_NAME,
+            "private": False,
+            "description": "School staff communication and task dispatch app",
+            "auto_init": False,
+        })
+    if not r.ok:
+        raise SystemExit(f"Could not create/find GitHub repo: {r.status_code} {r.text[:300]}")
+    repo = r.json()
+    url = repo["html_url"]
+    print(f"[1/5] GitHub repo: {url}")
+
+    subprocess.run(["git", "branch", "-M", "main"], cwd=ROOT, check=True, capture_output=True)
+    remote = f"https://x-access-token:{token}@github.com/{username}/{REPO_NAME}.git"
+    subprocess.run(["git", "remote", "remove", "origin"], cwd=ROOT, capture_output=True)
+    subprocess.run(["git", "remote", "add", "origin", remote], cwd=ROOT, check=True, capture_output=True)
+    push = subprocess.run(["git", "push", "-u", "origin", "main", "--force"],
+                          cwd=ROOT, capture_output=True, text=True)
+    if push.returncode != 0:
+        raise SystemExit("Git push failed:\n" + push.stderr.replace(token, "<TOKEN>")[-800:])
+    print("[2/5] Code pushed to GitHub")
+    return username, url
+
+
+def render_deploy(token: str, repo_url: str):
+    owners = rnd_call(token, "GET", "/owners")
+    if not owners.ok:
+        raise SystemExit(f"Render auth failed: {owners.status_code} {owners.text[:300]}")
+    owner_id = owners.json()[0]["owner"]["id"]
+
+    services = rnd_call(token, "GET", f"/services?ownerId={owner_id}").json()
+    svc = next((s["service"] for s in services if s["service"]["name"] == "staff-connect"), None)
+    if svc:
+        print(f"[3/5] Render service already exists: {svc['serviceDetails'].get('url')}")
+    else:
+        # Create free Postgres
+        dbs = rnd_call(token, "GET", f"/postgres?ownerId={owner_id}").json()
+        db = next((d["postgres"] for d in dbs if d["postgres"]["name"] == "staff-connect-db"), None)
+        if db is None:
+            print("[3/5] Creating Render Postgres (free, expires after 30 days)...")
+            r = rnd_call(token, "POST", "/postgres", {
+                "name": "staff-connect-db", "ownerId": owner_id,
+                "plan": "free", "region": "singapore", "version": "17",
+                "databaseName": "staff_connect",
+            })
+            if not r.ok:
+                raise SystemExit(f"Postgres creation failed: {r.status_code} {r.text[:400]}")
+            db = r.json()["postgres"]
+        db_id = db["id"]
+        for _ in range(60):
+            info = rnd_call(token, "GET", f"/postgres/{db_id}").json()["postgres"]
+            if info["status"] == "available":
+                break
+            time.sleep(5)
+        conn = rnd_call(token, "GET", f"/postgres/{db_id}/connection-info")
+        if not conn.ok:
+            raise SystemExit(f"Could not get DB connection string: {conn.status_code} {conn.text[:300]}")
+        db_url = conn.json()["externalConnectionString"]
+
+        print("[4/5] Creating Render Web Service (free)...")
+        r = rnd_call(token, "POST", "/services", {
+            "type": "web_service",
+            "name": "staff-connect",
+            "ownerId": owner_id,
+            "repo": repo_url,
+            "branch": "main",
+            "serviceDetails": {
+                "runtime": "python",
+                "plan": "free",
+                "region": "singapore",
+                "buildCommand": "pip install -r requirements-web.txt",
+                "startCommand": "uvicorn server:app --host 0.0.0.0 --port $PORT",
+                "healthCheckPath": "/api/health",
+            },
+            "envVars": [
+                {"key": "DATABASE_URL", "value": db_url},
+                {"key": "STAFF_ADMIN_CODE", "value": ADMIN_CODE},
+                {"key": "STAFF_SCHOOL_NAME", "value": SCHOOL_NAME},
+            ],
+        })
+        if not r.ok:
+            raise SystemExit(f"Service creation failed: {r.status_code} {r.text[:400]}")
+        svc = r.json()["service"]
+
+    url = svc.get("serviceDetails", {}).get("url", "")
+    print(f"[5/5] Waiting for deploy... {url}")
+    for _ in range(60):
+        try:
+            health = requests.get(url.rstrip("/") + "/api/health", timeout=5)
+            if health.ok:
+                print("\nLIVE: " + url)
+                print("Admin code: " + ADMIN_CODE)
+                return
+        except requests.RequestException:
+            pass
+        time.sleep(10)
+    print("Deploy still building — check " + svc.get("dashboardUrl", "https://dashboard.render.com"))
+
+
+def main():
+    gh, rnd = load_keys()
+    _, repo_url = ensure_github_repo(gh)
+    render_deploy(rnd, repo_url)
+
+
+if __name__ == "__main__":
+    main()

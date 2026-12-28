@@ -32,7 +32,12 @@ Demo mode comes preloaded with 5 departments, 7 channels, 10 staff across all pr
 
 `render.yaml` is a Render Blueprint that deploys the entire web app + API (`server.py`) with a managed **PostgreSQL** database (`DATABASE_URL`). Data persists across restarts and deploys, and staff on phones and PCs sync within ~3 seconds.
 
-**Deploy in 3 steps:**
+**Automated deploy (one command):**
+1. Create a GitHub classic PAT with `repo` scope (https://github.com/settings/tokens/new) and a Render API Key (https://dashboard.render.com/account/api-keys).
+2. Save them to `D:\Temp\opencode\deploy_keys.env` as `GITHUB_TOKEN=...` and `RENDER_API_KEY=...` (optionally `STAFF_ADMIN_CODE=YourSecret`).
+3. Run `python deploy_render.py` — it creates the GitHub repo, pushes the code, creates the free Postgres + web service on Render, and prints the live URL.
+
+**Manual deploy in 3 steps:**
 1. Push this folder to a new **GitHub** repository (make it private if you prefer).
 2. Go to [dashboard.render.com](https://dashboard.render.com) → **New → Blueprint** → connect that repo → select **`render.yaml`** → **Apply**.
 3. When prompted for `STAFF_ADMIN_CODE`, choose your private admin secret code (or leave blank for `ADMIN123`). Render gives you a permanent URL like `https://staff-connect-xxxx.onrender.com`.
