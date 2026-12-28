@@ -306,9 +306,19 @@
   }
   const hostedStore = {
     async fetchAll() {
-      const r = await fetch('/api/state');
-      if (!r.ok) throw new Error('Cannot reach hosted server');
-      return Object.assign(emptyDb(), await r.json());
+      // Render's free web service takes ~1 minute to wake after idle spin-down.
+      for (let attempt = 0; attempt < 18; attempt++) {
+        try {
+          const r = await fetch('/api/state');
+          if (r.ok) return Object.assign(emptyDb(), await r.json());
+          if (r.status < 500) throw new Error(`Server error (${r.status})`);
+        } catch (exc) {
+          if (String(exc.message).startsWith('Server error')) throw exc;
+        }
+        if (attempt === 0) toast('Server is waking up — please wait a moment…');
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      }
+      throw new Error('Server is still waking up. Please reload in a minute.');
     },
     put: (path, value) => hostedAction('put', path, value),
     patch: (path, value) => hostedAction('patch', path, value),
@@ -632,6 +642,7 @@
     $('loginScreen').classList.remove('hidden');
     $('appShell').classList.add('hidden');
     $('loginError').textContent = '';
+    $('hostedRetry').classList.add('hidden');
     const hosted = state.mode === 'hosted';
     $('hostedLogin').classList.toggle('hidden', !hosted);
     $('loginSubtitle').textContent = hosted
@@ -653,6 +664,7 @@
     saveSession({ ...sessionBase(), uid: state.uid });
     showApp();
   };
+  $('hostedRetry').onclick = () => location.reload();
   function showApp() {
     $('loginScreen').classList.add('hidden');
     $('appShell').classList.remove('hidden');
@@ -1149,7 +1161,15 @@
       showApp();
     } else if (state.mode === 'hosted') {
       const sess = loadSession();
-      state.db = await fetchAll().catch(() => emptyDb());
+      try {
+        state.db = await fetchAll();
+      } catch (exc) {
+        state.db = emptyDb();
+        showLogin();
+        $('loginError').textContent = errMsg(exc);
+        $('hostedRetry').classList.remove('hidden');
+        return;
+      }
       if (sess.uid && state.db.users?.[sess.uid]) {
         state.uid = sess.uid;
         showApp();

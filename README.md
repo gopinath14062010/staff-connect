@@ -52,7 +52,7 @@ Share the live URL with staff. On Android Chrome: **⋮ → Add to Home screen**
 Share that `onrender.com` URL with staff. On Android Chrome: **⋮ → Add to Home screen**. To unlock admin on the web: `⋮` → **Unlock admin with code** → enter your `STAFF_ADMIN_CODE`.
 
 **Render free-tier notes:**
-- Free web services sleep after 15 minutes of inactivity and take ~1 minute to wake on the first request.
+- Free web services sleep after 15 minutes of inactivity and take ~1 minute to wake. To prevent that, Windows Task Scheduler on this laptop runs `keep_awake.py` every 5 minutes (`Staff Connect Keep Awake`), so the app stays instantly available while the laptop is on. The web client also auto-retries if a wake-up happens anyway.
 - Free Render Postgres expires **30 days** after creation; upgrade it (about $6/month) before then to keep all data, or switch to the Firebase setup in Section 2 for a permanently free backend.
 - `DATABASE_URL` is set automatically by the Blueprint. Locally, `server.py` falls back to `data/hosted_db.json`.
 
