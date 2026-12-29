@@ -210,13 +210,13 @@ class TimetableWidget(QWidget):
 
     def _card(self, pid: str, period: dict) -> QWidget:
         card = make_card()
-        card.setStyleSheet("QFrame { background:#FFFFFF; border:1px solid #E2E8F0; border-left:4px solid #4F46E5; border-radius:11px; }")
+        card.setStyleSheet("QFrame { background:#FFFFFF; border:1px solid #E2E8F0; border-left:4px solid #C99036; border-radius:11px; }")
         lay = QVBoxLayout(card)
         lay.setContentsMargins(14, 11, 14, 11)
         lay.setSpacing(6)
         top = QHBoxLayout()
         time_chip = make_label(f"{period.get('start', '')} – {period.get('end', '')}", "pill")
-        time_chip.setStyleSheet("background:#EEF2FF;color:#4F46E5;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;")
+        time_chip.setStyleSheet("background:#FEF3C7;color:#92400E;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;")
         top.addWidget(time_chip)
         top.addWidget(make_label(period.get("subject", "Period"), "headerTitle"), 1)
         lay.addLayout(top)
@@ -525,7 +525,7 @@ class StaffWidget(QWidget):
         disabled = user.get("active", True) is False
         top.addWidget(make_label(user.get("name", sid), "headerTitle"))
         role = make_label(ROLES.get(user.get("role", ""), user.get("role", "Staff")), "pill")
-        role.setStyleSheet("background:#EEF2FF;color:#4338CA;border-radius:9px;padding:3px 9px;font-size:10px;font-weight:700;")
+        role.setStyleSheet("background:#EFF6FF;color:#1E40AF;border-radius:9px;padding:3px 9px;font-size:10px;font-weight:700;")
         top.addWidget(role)
         if admin:
             badge = make_label("Admin", "pill")

@@ -452,7 +452,9 @@
 
   function render() {
     const db = state.db;
-    $('schoolName').textContent = db.settings?.schoolName || CFG.schoolName || 'School Staff';
+    const schoolTitle = db.settings?.schoolName || CFG.schoolName || 'School Staff';
+    $('schoolName').textContent = schoolTitle;
+    $('headerSchool').textContent = schoolTitle;
     $('adminBadge').classList.toggle('hidden', !isAdmin());
     $('btnAdminPanel').classList.toggle('hidden', !isAdmin());
     $('btnUnlock').classList.toggle('hidden', isAdmin());
@@ -460,6 +462,7 @@
     $('btnAnnounce').classList.toggle('hidden', !isAdmin());
     const me = db.users?.[state.uid] || {};
     $('userName').textContent = me.name || 'Staff';
+    $('userAvatar').textContent = (me.name || 'SC').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || 'SC';
     $('userRole').textContent = `${isAdmin() ? 'Admin • ' : ''}${ROLES[me.role] || 'Staff'} • ${deptName(me.department)}`;
     const tasks = db.tasks || {};
     const openCount = Object.values(tasks).filter((t) => t.status !== 'done').length;

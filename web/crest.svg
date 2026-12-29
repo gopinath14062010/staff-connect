@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="School crest">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1E3A5F"/>
+      <stop offset="1" stop-color="#0B1B33"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F5D78E"/>
+      <stop offset="1" stop-color="#C99036"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 3 56 11v22c0 14-10 23-24 28C18 56 8 47 8 33V11L32 3Z" fill="url(#bg)" stroke="url(#gold)" stroke-width="2.5"/>
+  <path d="M32 8 51 14v19c0 11-7.5 18.5-19 23C20.5 51.5 13 44 13 33V14L32 8Z" fill="none" stroke="#F5D78E" stroke-opacity=".35" stroke-width="1"/>
+  <path d="M17 28c5-2 10-2 15 1v16c-5-3-10-3-15-1V28Zm30 0c-5-2-10-2-15 1v16c5-3 10-3 15-1V28Z" fill="url(#gold)"/>
+  <path d="M32 29v16" stroke="#0B1B33" stroke-width="1.5"/>
+  <path d="m32 13 1.7 3.6 4 .5-2.9 2.8.7 4-3.5-1.9-3.5 1.9.7-4-2.9-2.8 4-.5L32 13Z" fill="#F5D78E"/>
+</svg>

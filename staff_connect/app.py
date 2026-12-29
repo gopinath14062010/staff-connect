@@ -247,8 +247,9 @@ class HostedLoginDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(26, 24, 26, 24)
         root.setSpacing(14)
-        root.addWidget(make_label("Welcome to Staff Connect", "headerTitle"))
-        root.addWidget(make_label("Choose your profile, then enter the login assigned by your admin.",
+        root.addWidget(make_label("SCHOOL STAFF PORTAL", "sideSection"))
+        root.addWidget(make_label(f"{config.get('schoolName', 'School Staff')} — Staff Sign In", "headerTitle"))
+        root.addWidget(make_label("Choose your staff profile, then enter the login assigned by the school administrator.",
                                  "headerSub", word_wrap=True))
         form = QFormLayout()
         form.setVerticalSpacing(10)
@@ -1066,8 +1067,9 @@ class MainWindow(QMainWindow):
         side_lay.setContentsMargins(14, 16, 12, 12)
         side_lay.setSpacing(4)
 
-        side_lay.addWidget(make_label(APP_NAME, "brandTitle"))
-        self.side_school = make_label(self.config.get("schoolName", "School Staff"), "brandSub")
+        self.brand_title = make_label(self.config.get("schoolName", "School Staff"), "brandTitle")
+        side_lay.addWidget(self.brand_title)
+        self.side_school = make_label("School Staff Workspace", "brandSub")
         side_lay.addWidget(self.side_school)
         self.admin_badge = make_label("ADMIN", "adminBadge")
         self.admin_badge.setFixedWidth(62)
@@ -1336,7 +1338,7 @@ class MainWindow(QMainWindow):
         self.admin_btn.setVisible(self.is_admin)
         self.unlock_btn.setVisible(not self.is_admin)
         self.header_action.setVisible(self.is_admin)
-        self.side_school.setText(db.get("settings", {}).get("schoolName", self.config.get("schoolName", "School Staff")))
+        self.brand_title.setText(db.get("settings", {}).get("schoolName", self.config.get("schoolName", "School Staff")))
         user = db.get("users", {}).get(self.current_uid, {})
         self.user_name.setText(user.get("name", "Unknown user"))
         dept = db.get("departments", {}).get(user.get("department", ""), {}).get("name", "Unassigned")

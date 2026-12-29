@@ -12,33 +12,34 @@ QWidget {
     font-size: 13px;
     color: #1E293B;
 }
-QMainWindow, QDialog { background: #F8FAFC; }
+QMainWindow, QDialog { background: #F4F6FB; }
 
 /* Sidebar */
-QFrame#sidebar { background: #111827; border: none; }
+QFrame#sidebar { background: #0B1B33; border: none; }
 QLabel#brandTitle { color: #FFFFFF; font-size: 16px; font-weight: 700; }
-QLabel#brandSub { color: #94A3B8; font-size: 11px; }
-QLabel#sideSection { color: #64748B; font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 10px 12px 4px; }
-QFrame#sideDivider { background: #1F2937; max-height: 1px; }
+QLabel#brandSub { color: #93A9C9; font-size: 10px; font-weight: 600; letter-spacing: .6px; }
+QLabel#sideSection { color: #7E90AC; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; padding: 12px 12px 4px; }
+QFrame#sideDivider { background: #1E3556; max-height: 1px; }
 QLabel#userChipName { color: #F8FAFC; font-weight: 600; font-size: 12px; }
-QLabel#userChipRole { color: #94A3B8; font-size: 11px; }
+QLabel#userChipRole { color: #8FA1BC; font-size: 10.5px; }
 QLabel#adminBadge {
-    background: #4F46E5; color: #FFFFFF; font-size: 10px; font-weight: 700;
-    padding: 3px 8px; border-radius: 8px;
+    background: #C99036; color: #2B1A04; font-size: 10px; font-weight: 800;
+    padding: 3px 8px; border-radius: 7px;
 }
 QPushButton[side="true"] {
-    background: transparent; color: #CBD5E1; border: none; border-radius: 8px;
+    background: transparent; color: #B9C6D8; border: none; border-radius: 9px;
     text-align: left; padding: 8px 12px; font-size: 13px;
 }
-QPushButton[side="true"]:hover { background: #1F2937; color: #FFFFFF; }
-QPushButton[side="true"][selected="true"] { background: #312E81; color: #FFFFFF; font-weight: 600; }
+QPushButton[side="true"]:hover { background: #1B3152; color: #FFFFFF; }
+QPushButton[side="true"][selected="true"] { background: #1D4ED8; color: #FFFFFF; font-weight: 600; }
 QPushButton[sideAction="true"] {
-    background: #1F2937; color: #E2E8F0; border: none; border-radius: 8px;
-    padding: 9px 12px; text-align: left; font-size: 12px;
+    background: #152B49; color: #DCE4F0; border: none; border-radius: 9px;
+    padding: 9px 12px; text-align: left; font-size: 12px; font-weight: 600;
 }
-QPushButton[sideAction="true"]:hover { background: #334155; }
+QPushButton[sideAction="true"]:hover { background: #203B60; }
+QPushButton[sideAction="true"][selected="true"] { background: #1D4ED8; color: #FFFFFF; }
 QPushButton[sideAdd="true"] {
-    background: transparent; color: #818CF8; border: none; font-size: 16px; font-weight: 700;
+    background: transparent; color: #F5D78E; border: none; font-size: 16px; font-weight: 700;
     max-width: 26px; max-height: 26px;
 }
 
@@ -68,38 +69,38 @@ QLabel#pinFlag { color: #B45309; font-size: 10px; font-weight: 700; }
 /* Composer */
 QFrame#composer { background: #FFFFFF; border-top: 1px solid #E2E8F0; }
 QTextEdit#messageInput {
-    background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 10px;
-    padding: 8px 10px; selection-background-color: #C7D2FE;
+    background: #F4F6FB; border: 1px solid #CBD5E1; border-radius: 10px;
+    padding: 9px 11px; selection-background-color: #BFDBFE;
 }
-QTextEdit#messageInput:focus { border: 1px solid #6366F1; background: #FFFFFF; }
+QTextEdit#messageInput:focus { border: 1px solid #1D4ED8; background: #FFFFFF; }
 
 /* Buttons */
 QPushButton {
     background: #FFFFFF; color: #334155; border: 1px solid #CBD5E1;
-    border-radius: 8px; padding: 7px 13px;
+    border-radius: 9px; padding: 8px 14px;
 }
-QPushButton:hover { background: #F1F5F9; border-color: #94A3B8; }
+QPushButton:hover { background: #F8FAFC; border-color: #94A3B8; }
 QPushButton:disabled { background: #E2E8F0; color: #94A3B8; border-color: #E2E8F0; }
-QPushButton[accent="true"] { background: #4F46E5; color: #FFFFFF; border: 1px solid #4F46E5; font-weight: 600; }
-QPushButton[accent="true"]:hover { background: #4338CA; }
+QPushButton[accent="true"] { background: #1D4ED8; color: #FFFFFF; border: 1px solid #1D4ED8; font-weight: 600; }
+QPushButton[accent="true"]:hover { background: #1E3A8A; }
 QPushButton[danger="true"] { background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; }
 QPushButton[danger="true"]:hover { background: #FEE2E2; }
-QPushButton[flat="true"] { background: transparent; border: none; color: #4F46E5; }
-QPushButton[flat="true"]:hover { background: #EEF2FF; }
+QPushButton[flat="true"] { background: transparent; border: none; color: #1D4ED8; }
+QPushButton[flat="true"]:hover { background: #EFF6FF; }
 
 /* Forms, tables, tabs */
 QLabel#formLabel { font-size: 12px; font-weight: 600; color: #334155; }
 QLineEdit, QComboBox, QSpinBox { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 7px; padding: 7px 9px; }
-QLineEdit:focus, QComboBox:focus { border: 1px solid #6366F1; }
+QLineEdit:focus, QComboBox:focus { border: 1px solid #1D4ED8; }
 QTabWidget::pane { border: 1px solid #E2E8F0; border-radius: 8px; background: #FFFFFF; }
 QTabBar::tab { padding: 9px 16px; background: #F1F5F9; color: #475569; border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 2px; }
-QTabBar::tab:selected { background: #FFFFFF; color: #4F46E5; font-weight: 700; }
+QTabBar::tab:selected { background: #FFFFFF; color: #1D4ED8; font-weight: 700; }
 QTableWidget { background: #FFFFFF; gridline-color: #E2E8F0; border: 1px solid #E2E8F0; border-radius: 8px; }
 QHeaderView::section { background: #F8FAFC; color: #475569; font-weight: 600; border: none; border-bottom: 1px solid #E2E8F0; padding: 8px; }
 QTableWidget::item { padding: 6px; }
 QListWidget { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 4px; }
 QListWidget::item { padding: 8px; border-radius: 6px; }
-QListWidget::item:selected { background: #EEF2FF; color: #312E81; }
+QListWidget::item:selected { background: #EFF6FF; color: #1E3A8A; }
 QCheckBox { spacing: 8px; }
 QGroupBox { border: 1px solid #E2E8F0; border-radius: 8px; margin-top: 14px; padding: 14px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: #475569; font-weight: 600; }
