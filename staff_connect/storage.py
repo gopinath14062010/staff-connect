@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import requests
 
-from .core import DB_VERSION, demo_seed, empty_db, hash_code, now_iso, uid, verify_code
+from .core import DB_VERSION, demo_seed, empty_db, hash_code, HOSTED_URL, now_iso, uid, verify_code
 
 _TIMEOUT = 12
 
@@ -544,7 +544,163 @@ class FirebaseBackend(Backend):
         return True
 
 
-def make_backend(config: dict, auth: FirebaseAuth | None = None) -> Backend:
+class HostedBackend(Backend):
+    """Client for the shared hosted server (Render + PostgreSQL).
+
+    Uses the same token-based API as the web/PWA app so laptop and phones
+    always read and write the exact same live database.
+    """
+
+    mode = "hosted"
+
+    def __init__(self, config: dict, token: str = "", uid_: str = ""):
+        self.url = str(config.get("hostedUrl") or HOSTED_URL).rstrip("/")
+        self.token = token
+        self.uid = uid_
+
+    def _headers(self) -> dict:
+        return {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"}
+
+    @staticmethod
+    def _detail(response: requests.Response, fallback: str) -> str:
+        try:
+            return str(response.json().get("detail") or fallback)
+        except Exception:  # noqa: BLE001
+            return fallback
+
+    def login(self, profile: str, username: str, password: str) -> dict:
+        try:
+            r = requests.post(
+                f"{self.url}/api/login",
+                json={"profile": profile, "username": username, "password": password},
+                timeout=_TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            raise BackendError(f"Cannot reach the hosted server: {exc}") from exc
+        if not r.ok:
+            raise AuthError(self._detail(r, "Sign in failed"))
+        data = r.json()
+        self.token = data["token"]
+        self.uid = data["uid"]
+        return data
+
+    def logout(self) -> None:
+        if self.token:
+            try:
+                requests.post(f"{self.url}/api/logout", headers=self._headers(), timeout=_TIMEOUT)
+            except requests.RequestException:
+                pass
+        self.token = ""
+        self.uid = ""
+
+    def _action(self, op: str, path: str, value=None, code: str | None = None) -> dict:
+        payload = {"op": op, "path": path, "uid": self.uid}
+        if value is not None:
+            payload["value"] = value
+        if code is not None:
+            payload["code"] = code
+        try:
+            r = requests.post(f"{self.url}/api/action", json=payload, headers=self._headers(), timeout=_TIMEOUT)
+        except requests.RequestException as exc:
+            raise BackendError(f"Cannot reach the hosted server: {exc}") from exc
+        if r.status_code == 401:
+            raise AuthError("Session expired — please sign in again")
+        if not r.ok:
+            raise BackendError(self._detail(r, f"Request failed ({r.status_code})"))
+        return r.json()
+
+    def fetch_all(self) -> dict:
+        try:
+            r = requests.get(f"{self.url}/api/state", headers=self._headers(), timeout=_TIMEOUT)
+        except requests.RequestException as exc:
+            raise BackendError(f"Cannot reach the hosted server: {exc}") from exc
+        if r.status_code == 401:
+            raise AuthError("Session expired — please sign in again")
+        if not r.ok:
+            raise BackendError(self._detail(r, f"Sync failed ({r.status_code})"))
+        return r.json()
+
+    def save_department(self, dept_id: str, data: dict) -> None:
+        self._action("put", f"departments/{dept_id}", data)
+
+    def delete_department(self, dept_id: str) -> None:
+        self._action("del", f"departments/{dept_id}")
+
+    def save_user(self, user_id: str, data: dict) -> None:
+        self._action("put", f"users/{user_id}", data)
+
+    def delete_user(self, user_id: str) -> None:
+        self._action("del", f"users/{user_id}")
+
+    def set_admin_flag(self, user_id: str, enabled: bool) -> None:
+        if enabled:
+            self._action("put", f"adminUids/{user_id}", True)
+        else:
+            self._action("del", f"adminUids/{user_id}")
+
+    def set_credentials(self, user_id: str, username: str, password: str = "") -> None:
+        self._action("put", f"credentials/{user_id}", {"username": username, "password": password})
+
+    def save_channel(self, channel_id: str, data: dict) -> None:
+        self._action("put", f"channels/{channel_id}", data)
+
+    def delete_channel(self, channel_id: str) -> None:
+        self._action("del", f"channels/{channel_id}")
+
+    def post_message(self, channel_id: str, message: dict) -> None:
+        self._action("put", f"messages/{channel_id}/{message['id']}", message)
+
+    def delete_message(self, channel_id: str, message_id: str) -> None:
+        self._action("del", f"messages/{channel_id}/{message_id}")
+
+    def update_message(self, channel_id: str, message_id: str, patch: dict) -> None:
+        self._action("patch", f"messages/{channel_id}/{message_id}", patch)
+
+    def ensure_dm(self, uid1: str, uid2: str) -> str:
+        db = self.fetch_all()
+        for dm_id, dm in db.get("dms", {}).items():
+            if set(dm.get("participants", [])) == {uid1, uid2}:
+                return dm_id
+        dm_id = "dm_" + uid("d")
+        self._action("put", f"dms/{dm_id}", {"participants": [uid1, uid2], "createdAt": now_iso()})
+        return dm_id
+
+    def post_dm_message(self, dm_id: str, message: dict) -> None:
+        self._action("put", f"dmMessages/{dm_id}/{message['id']}", message)
+
+    def save_task(self, task_id: str, data: dict) -> None:
+        self._action("put", f"tasks/{task_id}", data)
+
+    def delete_task(self, task_id: str) -> None:
+        self._action("del", f"tasks/{task_id}")
+
+    def save_period(self, period_id: str, data: dict) -> None:
+        self._action("put", f"timetable/{period_id}", data)
+
+    def delete_period(self, period_id: str) -> None:
+        self._action("del", f"timetable/{period_id}")
+
+    def set_school_name(self, name: str) -> None:
+        self._action("put", "settings/schoolName", name)
+
+    def get_admin_code_meta(self) -> dict | None:
+        return None  # hosted admin secret is verified server-side, never exposed
+
+    def setup_admin_code(self, code: str, admin_uid: str) -> None:
+        self._action("set_admin_code", "", code)
+
+    def claim_admin(self, code: str, admin_uid: str) -> bool:
+        try:
+            self._action("claim_admin", "", code=code)
+            return True
+        except BackendError:
+            return False
+
+
+def make_backend(config: dict, auth: FirebaseAuth | None = None,
+                 token: str = "", uid_: str = "") -> Backend:
+    if config.get("mode") == "hosted":
+        return HostedBackend(config, token, uid_)
     if config.get("mode") == "firebase":
         if auth is None:
             auth = FirebaseAuth(config.get("firebase", {}).get("apiKey", ""))

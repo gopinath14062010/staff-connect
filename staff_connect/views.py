@@ -1,0 +1,595 @@
+"""Timetable and Staff management views shared across desktop modes."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QInputDialog, QLabel, QLineEdit, QMessageBox, QScrollArea, QVBoxLayout,
+    QWidget,
+)
+
+from .core import DAYS, ROLES, now_iso, slugify, uid
+from .ui_style import make_button, make_card, make_label
+
+
+# ---------------------------------------------------------------------------
+# Timetable
+# ---------------------------------------------------------------------------
+
+class PeriodDialog(QDialog):
+    def __init__(self, db: dict, current_uid: str, is_admin: bool, period: dict | None = None, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.current_uid = current_uid
+        self.is_admin = is_admin
+        self.period = period or {}
+        self.setWindowTitle("Edit period" if period else "Add timetable period")
+        self.setFixedWidth(440)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 20)
+        root.setSpacing(12)
+
+        form = QFormLayout()
+        form.setVerticalSpacing(9)
+        self.day = QComboBox()
+        self.day.addItems(DAYS)
+        if self.period.get("day") in DAYS:
+            self.day.setCurrentText(self.period["day"])
+        self.start = QLineEdit(self.period.get("start", "08:30"))
+        self.start.setPlaceholderText("HH:MM")
+        self.end = QLineEdit(self.period.get("end", "09:15"))
+        self.end.setPlaceholderText("HH:MM")
+        self.subject = QLineEdit(self.period.get("subject", ""))
+        self.subject.setPlaceholderText("e.g. Mathematics")
+        self.klass = QLineEdit(self.period.get("class", ""))
+        self.klass.setPlaceholderText("e.g. Grade 9 A")
+        self.room = QLineEdit(self.period.get("room", ""))
+        self.room.setPlaceholderText("e.g. Room 101")
+        form.addRow("Day", self.day)
+        form.addRow("Start", self.start)
+        form.addRow("End", self.end)
+        form.addRow("Subject", self.subject)
+        form.addRow("Class", self.klass)
+        form.addRow("Room", self.room)
+
+        self.teacher = QComboBox()
+        choices = sorted(
+            (tid, u.get("name", tid)) for tid, u in db.get("users", {}).items()
+            if u.get("active", True) and u.get("role") in ("teacher", "admin", "coordinator")
+        )
+        for tid, name in choices:
+            self.teacher.addItem(name, tid)
+        target = self.period.get("teacherId", current_uid)
+        idx = self.teacher.findData(target)
+        if idx >= 0:
+            self.teacher.setCurrentIndex(idx)
+        if is_admin:
+            form.addRow("Teacher", self.teacher)
+        root.addLayout(form)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._validate)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+    def _validate(self):
+        if not self.subject.text().strip():
+            QMessageBox.warning(self, "Missing subject", "Enter a subject or period name.")
+            return
+        if not self.start.text().strip() or not self.end.text().strip():
+            QMessageBox.warning(self, "Missing time", "Enter start and end times (e.g. 08:30).")
+            return
+        self.accept()
+
+    def build_period(self) -> dict:
+        return {
+            "id": self.period.get("id") or ("tt_" + uid("p")),
+            "day": self.day.currentText(),
+            "start": self.start.text().strip(),
+            "end": self.end.text().strip(),
+            "subject": self.subject.text().strip(),
+            "class": self.klass.text().strip(),
+            "room": self.room.text().strip(),
+            "teacherId": self.teacher.currentData() if self.is_admin else self.current_uid,
+            "createdAt": self.period.get("createdAt") or now_iso(),
+        }
+
+
+class TimetableWidget(QWidget):
+    changed = pyqtSignal()
+
+    def __init__(self, backend, parent=None):
+        super().__init__(parent)
+        self.backend = backend
+        self.db: dict = {}
+        self.current_uid = ""
+        self.is_admin = False
+        self.role = ""
+        self._build()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 16, 24, 16)
+        root.setSpacing(12)
+        top = QHBoxLayout()
+        title_box = QVBoxLayout()
+        title_box.setSpacing(1)
+        title_box.addWidget(make_label("Timetable", "headerTitle"))
+        title_box.addWidget(make_label("Weekly class schedule — synced on every device", "headerSub"))
+        top.addLayout(title_box, 1)
+        self.add_btn = make_button("+ Add period", accent="true")
+        self.add_btn.clicked.connect(self._add_period)
+        top.addWidget(self.add_btn)
+        self.day_combo = QComboBox()
+        self.day_combo.addItem("All days", "")
+        for day in DAYS:
+            self.day_combo.addItem(day, day)
+        self.day_combo.currentIndexChanged.connect(self.render)
+        top.addWidget(self.day_combo)
+        self.mine_check = QCheckBox("My classes")
+        self.mine_check.stateChanged.connect(self.render)
+        top.addWidget(self.mine_check)
+        root.addLayout(top)
+
+        self.stats = QHBoxLayout()
+        self.stats.setSpacing(8)
+        self.periods_chip = make_label("Periods: 0", "pill")
+        self.days_chip = make_label("Days: 0", "pill")
+        for chip in (self.periods_chip, self.days_chip):
+            chip.setStyleSheet(
+                "background:#F1F5F9;color:#475569;border-radius:9px;padding:5px 10px;"
+                "font-size:11px;font-weight:600;"
+            )
+            self.stats.addWidget(chip)
+        self.stats.addStretch()
+        root.addLayout(self.stats)
+
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("chatScroll")
+        self.scroll.setWidgetResizable(True)
+        self.container = QWidget()
+        self.container.setObjectName("chatContainer")
+        self.cards_lay = QVBoxLayout(self.container)
+        self.cards_lay.setContentsMargins(0, 2, 0, 10)
+        self.cards_lay.setSpacing(10)
+        self.cards_lay.addStretch(1)
+        self.scroll.setWidget(self.container)
+        root.addWidget(self.scroll, 1)
+
+    @property
+    def can_edit(self) -> bool:
+        return self.is_admin or self.role == "teacher"
+
+    def set_context(self, db: dict, current_uid: str, is_admin: bool):
+        self.db = db
+        self.current_uid = current_uid
+        self.is_admin = is_admin
+        self.role = db.get("users", {}).get(current_uid, {}).get("role", "")
+        self.add_btn.setVisible(self.can_edit)
+        self.mine_check.setVisible(not is_admin and self.can_edit)
+        if not self.mine_check.isVisible():
+            self.mine_check.setChecked(False)
+        self.render()
+
+    def _visible(self) -> list[tuple[str, dict]]:
+        day = self.day_combo.currentData() or ""
+        mine = self.mine_check.isVisible() and self.mine_check.isChecked()
+        items = [(pid, p) for pid, p in self.db.get("timetable", {}).items()
+                 if (not day or p.get("day") == day) and (not mine or p.get("teacherId") == self.current_uid)]
+        return sorted(items, key=lambda kv: (DAYS.index(kv[1].get("day")) if kv[1].get("day") in DAYS else 99,
+                                             kv[1].get("start", "")))
+
+    def render(self):
+        items = self._visible()
+        self.periods_chip.setText(f"Periods: {len(items)}")
+        self.days_chip.setText(f"Days: {len({p.get('day') for _, p in items})}")
+        near_top = self.scroll.verticalScrollBar().value() <= 40
+        while self.cards_lay.count() > 1:
+            item = self.cards_lay.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+        if not items:
+            empty = make_label("No periods scheduled in this view.", "emptyHint")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.cards_lay.insertWidget(0, empty)
+        last_day = None
+        for pid, period in items:
+            if period.get("day") != last_day:
+                last_day = period.get("day")
+                head = make_label(str(last_day), "sideSection")
+                head.setStyleSheet("color:#64748B;font-size:11px;font-weight:800;letter-spacing:.8px;margin-top:6px;")
+                self.cards_lay.insertWidget(self.cards_lay.count() - 1, head)
+            self.cards_lay.insertWidget(self.cards_lay.count() - 1, self._card(pid, period))
+        if near_top:
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(20, lambda: self.scroll.verticalScrollBar().setValue(0))
+
+    def _card(self, pid: str, period: dict) -> QWidget:
+        card = make_card()
+        card.setStyleSheet("QFrame { background:#FFFFFF; border:1px solid #E2E8F0; border-left:4px solid #4F46E5; border-radius:11px; }")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 11, 14, 11)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        time_chip = make_label(f"{period.get('start', '')} – {period.get('end', '')}", "pill")
+        time_chip.setStyleSheet("background:#EEF2FF;color:#4F46E5;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;")
+        top.addWidget(time_chip)
+        top.addWidget(make_label(period.get("subject", "Period"), "headerTitle"), 1)
+        lay.addLayout(top)
+        teacher = self.db.get("users", {}).get(period.get("teacherId", ""), {}).get("name", "Unassigned")
+        meta = " • ".join(x for x in (period.get("class", ""), teacher, period.get("room", "")) if x)
+        lay.addWidget(make_label(meta, "headerSub", word_wrap=True))
+        if self.can_edit and (self.is_admin or period.get("teacherId") == self.current_uid):
+            actions = QHBoxLayout()
+            edit = make_button("Edit")
+            edit.clicked.connect(lambda: self._edit_period(period))
+            remove = make_button("Delete", danger="true")
+            remove.clicked.connect(lambda: self._delete_period(pid))
+            actions.addWidget(edit)
+            actions.addWidget(remove)
+            actions.addStretch()
+            lay.addLayout(actions)
+        return card
+
+    def _add_period(self):
+        dlg = PeriodDialog(self.db, self.current_uid, self.is_admin, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._save(dlg.build_period())
+
+    def _edit_period(self, period: dict):
+        dlg = PeriodDialog(self.db, self.current_uid, self.is_admin, period, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._save(dlg.build_period())
+
+    def _save(self, period: dict):
+        try:
+            if hasattr(self.backend, "save_period"):
+                self.backend.save_period(period["id"], period)
+            else:
+                from .storage import BackendError
+                raise BackendError("Timetable saving is not supported in this mode")
+            self.changed.emit()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Could not save period", str(exc))
+
+    def _delete_period(self, pid: str):
+        reply = QMessageBox.question(self, "Delete period", "Remove this period from the timetable?",
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            if hasattr(self.backend, "delete_period"):
+                self.backend.delete_period(pid)
+            else:
+                from .storage import BackendError
+                raise BackendError("Timetable deletion is not supported in this mode")
+            self.changed.emit()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Could not delete period", str(exc))
+
+
+# ---------------------------------------------------------------------------
+# Staff management (admin only)
+# ---------------------------------------------------------------------------
+
+class StaffDialog(QDialog):
+    def __init__(self, db: dict, backend, user_id: str = "", parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.backend = backend
+        self.user_id = user_id
+        self.existing = db.get("users", {}).get(user_id, {})
+        self.hosted = getattr(backend, "mode", "") == "hosted"
+        self.setWindowTitle("Edit staff member" if user_id else "Add staff member")
+        self.setFixedWidth(460)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 20)
+        root.setSpacing(12)
+
+        form = QFormLayout()
+        form.setVerticalSpacing(9)
+        self.name = QLineEdit(self.existing.get("name", ""))
+        self.name.setPlaceholderText("Full name")
+        self.dept = QComboBox()
+        self.dept.addItem("Unassigned", "")
+        for did, dept in sorted(db.get("departments", {}).items(), key=lambda kv: kv[1].get("name", "")):
+            self.dept.addItem(dept.get("name", did), did)
+        idx = self.dept.findData(self.existing.get("department", ""))
+        if idx >= 0:
+            self.dept.setCurrentIndex(idx)
+        self.role = QComboBox()
+        for key, label in ROLES.items():
+            self.role.addItem(label, key)
+        idx = self.role.findData(self.existing.get("role", "teacher"))
+        if idx >= 0:
+            self.role.setCurrentIndex(idx)
+        form.addRow("Full name", self.name)
+        form.addRow("Department", self.dept)
+        form.addRow("Job role", self.role)
+
+        if self.hosted:
+            self.username = QLineEdit(self.existing.get("username", ""))
+            self.username.setPlaceholderText("Used to sign in on phone / PC")
+            self.password = QLineEdit()
+            self.password.setEchoMode(QLineEdit.EchoMode.Password)
+            self.password.setPlaceholderText("Leave blank to keep current password" if user_id else "At least 4 characters")
+            form.addRow("Login username", self.username)
+            form.addRow("New password" if user_id else "Password", self.password)
+
+        self.active = QCheckBox("Active staff member")
+        self.active.setChecked(self.existing.get("active", True) is not False)
+        form.addRow("", self.active)
+        root.addLayout(form)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._validate)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+    def _validate(self):
+        if not self.name.text().strip():
+            QMessageBox.warning(self, "Missing name", "Enter the staff member's full name.")
+            return
+        if self.hosted and (not self.username.text().strip() or len(self.username.text().strip()) < 2):
+            QMessageBox.warning(self, "Missing username", "Enter a login username (at least 2 characters).")
+            return
+        if self.hosted and not self.user_id and len(self.password.text()) < 4:
+            QMessageBox.warning(self, "Missing password", "Enter a password of at least 4 characters.")
+            return
+        if self.hosted and self.user_id and self.password.text() and len(self.password.text()) < 4:
+            QMessageBox.warning(self, "Short password", "Use at least 4 characters for the new password.")
+            return
+        self.accept()
+
+    def save(self) -> str:
+        details = {
+            "name": self.name.text().strip(),
+            "department": self.dept.currentData(),
+            "role": self.role.currentData(),
+            "active": self.active.isChecked(),
+        }
+        username = self.username.text().strip() if self.hosted else ""
+        password = self.password.text() if self.hosted else ""
+        if self.user_id:
+            self.backend.save_user(self.user_id, details)
+            if self.hosted and (username != (self.existing.get("username") or "") or password):
+                self.backend.set_credentials(self.user_id, username, password)
+            return self.user_id
+        if self.hosted:
+            new_id = "usr_" + slugify(username)
+            if new_id in self.db.get("users", {}):
+                raise ValueError("That login username is already assigned to another staff member")
+            self.backend.save_user(new_id, {**details, "createdAt": now_iso(),
+                                            "username": username, "password": password})
+            return new_id
+        if getattr(self.backend, "mode", "") == "firebase":
+            new_id, ok = QInputDialog.getText(self, "Firebase UID", "Firebase Auth UID:")
+            if not ok or not new_id.strip():
+                raise ValueError("A Firebase Auth UID is required")
+            new_id = new_id.strip()
+        else:
+            new_id = "usr_" + uid("s")
+        self.backend.save_user(new_id, {**details, "email": "", "createdAt": now_iso()})
+        return new_id
+
+
+class StaffWidget(QWidget):
+    changed = pyqtSignal()
+
+    def __init__(self, backend, parent=None):
+        super().__init__(parent)
+        self.backend = backend
+        self.db: dict = {}
+        self.current_uid = ""
+        self.is_admin = False
+        self._build()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 16, 24, 16)
+        root.setSpacing(12)
+        top = QHBoxLayout()
+        title_box = QVBoxLayout()
+        title_box.setSpacing(1)
+        title_box.addWidget(make_label("Manage Staff", "headerTitle"))
+        title_box.addWidget(make_label("All staff, roles, departments and sign-in logins", "headerSub"))
+        top.addLayout(title_box, 1)
+        self.add_btn = make_button("+ Add staff", accent="true")
+        self.add_btn.clicked.connect(self._add_staff)
+        top.addWidget(self.add_btn)
+        root.addLayout(top)
+
+        filters = QHBoxLayout()
+        filters.setSpacing(8)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search name or username…")
+        self.search.setFixedWidth(240)
+        self.search.textChanged.connect(self.render)
+        filters.addWidget(self.search)
+        self.dept_filter = QComboBox()
+        self.dept_filter.addItem("All departments", "")
+        self.dept_filter.currentIndexChanged.connect(self.render)
+        filters.addWidget(self.dept_filter)
+        self.role_filter = QComboBox()
+        self.role_filter.addItem("All roles", "")
+        for key, label in ROLES.items():
+            self.role_filter.addItem(label, key)
+        self.role_filter.currentIndexChanged.connect(self.render)
+        filters.addWidget(self.role_filter)
+        filters.addStretch()
+        root.addLayout(filters)
+
+        self.stats = QHBoxLayout()
+        self.stats.setSpacing(8)
+        self.chips = {}
+        for key in ("total", "active", "admins", "departments"):
+            chip = make_label("", "pill")
+            chip.setStyleSheet(
+                "background:#F1F5F9;color:#475569;border-radius:9px;padding:5px 10px;"
+                "font-size:11px;font-weight:600;"
+            )
+            self.chips[key] = chip
+            self.stats.addWidget(chip)
+        self.stats.addStretch()
+        root.addLayout(self.stats)
+
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("chatScroll")
+        self.scroll.setWidgetResizable(True)
+        self.container = QWidget()
+        self.container.setObjectName("chatContainer")
+        self.cards_lay = QVBoxLayout(self.container)
+        self.cards_lay.setContentsMargins(0, 2, 0, 10)
+        self.cards_lay.setSpacing(10)
+        self.cards_lay.addStretch(1)
+        self.scroll.setWidget(self.container)
+        root.addWidget(self.scroll, 1)
+
+    def set_context(self, db: dict, current_uid: str, is_admin: bool):
+        self.db = db
+        self.current_uid = current_uid
+        self.is_admin = is_admin
+        self.setVisible(is_admin)
+        if not is_admin:
+            return
+        current_dept = self.dept_filter.currentData()
+        self.dept_filter.blockSignals(True)
+        self.dept_filter.clear()
+        self.dept_filter.addItem("All departments", "")
+        for did, dept in sorted(db.get("departments", {}).items(), key=lambda kv: kv[1].get("name", "")):
+            self.dept_filter.addItem(dept.get("name", did), did)
+        idx = self.dept_filter.findData(current_dept)
+        if idx >= 0:
+            self.dept_filter.setCurrentIndex(idx)
+        self.dept_filter.blockSignals(False)
+        self.render()
+
+    def _visible(self):
+        q = self.search.text().strip().lower()
+        dept = self.dept_filter.currentData() or ""
+        role = self.role_filter.currentData() or ""
+        items = []
+        for sid, user in self.db.get("users", {}).items():
+            if dept and user.get("department") != dept:
+                continue
+            if role and user.get("role") != role:
+                continue
+            if q and q not in " ".join(str(user.get(k, "")) for k in ("name", "username", "email")).lower() and q not in sid.lower():
+                continue
+            items.append((sid, user))
+        return sorted(items, key=lambda kv: str(kv[1].get("name", kv[0])).lower())
+
+    def render(self):
+        if not self.is_admin:
+            return
+        users = self.db.get("users", {})
+        self.chips["total"].setText(f"Total staff: {len(users)}")
+        self.chips["active"].setText(f"Active: {sum(1 for u in users.values() if u.get('active', True) is not False)}")
+        self.chips["admins"].setText(f"Admins: {sum(1 for uid_, u in users.items() if self.db.get('adminUids', {}).get(uid_) or u.get('role') == 'admin')}")
+        self.chips["departments"].setText(f"Departments: {len(self.db.get('departments', {}))}")
+        items = self._visible()
+        near_top = self.scroll.verticalScrollBar().value() <= 40
+        while self.cards_lay.count() > 1:
+            item = self.cards_lay.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+        if not items:
+            empty = make_label("No staff match this filter.", "emptyHint")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.cards_lay.insertWidget(0, empty)
+        for sid, user in items:
+            self.cards_lay.insertWidget(self.cards_lay.count() - 1, self._card(sid, user))
+        if near_top:
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(20, lambda: self.scroll.verticalScrollBar().setValue(0))
+
+    def _card(self, sid: str, user: dict) -> QWidget:
+        card = make_card()
+        card.setStyleSheet(
+            "QFrame { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:11px; }"
+        )
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 11, 14, 11)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        admin = bool(self.db.get("adminUids", {}).get(sid))
+        disabled = user.get("active", True) is False
+        top.addWidget(make_label(user.get("name", sid), "headerTitle"))
+        role = make_label(ROLES.get(user.get("role", ""), user.get("role", "Staff")), "pill")
+        role.setStyleSheet("background:#EEF2FF;color:#4338CA;border-radius:9px;padding:3px 9px;font-size:10px;font-weight:700;")
+        top.addWidget(role)
+        if admin:
+            badge = make_label("Admin", "pill")
+            badge.setStyleSheet("background:#FEF3C7;color:#B45309;border-radius:9px;padding:3px 9px;font-size:10px;font-weight:700;")
+            top.addWidget(badge)
+        if disabled:
+            badge = make_label("Disabled", "pill")
+            badge.setStyleSheet("background:#F1F5F9;color:#64748B;border-radius:9px;padding:3px 9px;font-size:10px;font-weight:700;")
+            top.addWidget(badge)
+        top.addStretch()
+        lay.addLayout(top)
+        dept = self.db.get("departments", {}).get(user.get("department", ""), {}).get("name", "Unassigned")
+        meta = f"{dept}" + (f"  •  login: {user.get('username')}" if user.get("username") else "")
+        if user.get("email"):
+            meta += f"  •  {user['email']}"
+        lay.addWidget(make_label(meta, "headerSub", word_wrap=True))
+        actions = QHBoxLayout()
+        actions.setSpacing(7)
+        edit = make_button("Edit")
+        edit.clicked.connect(lambda: self._edit_staff(sid))
+        grant = make_button("Revoke admin" if admin else "Grant admin")
+        grant.clicked.connect(lambda: self._toggle_admin(sid, not admin))
+        toggle = make_button("Enable" if disabled else "Disable")
+        toggle.clicked.connect(lambda: self._toggle_active(sid, disabled))
+        remove = make_button("Remove", danger="true")
+        remove.clicked.connect(lambda: self._remove_staff(sid))
+        for btn in (edit, grant, toggle, remove):
+            actions.addWidget(btn)
+        actions.addStretch()
+        lay.addLayout(actions)
+        return card
+
+    def _run(self, fn, action: str):
+        try:
+            fn()
+            self.changed.emit()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, action, str(exc))
+
+    def _add_staff(self):
+        dlg = StaffDialog(self.db, self.backend, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._run(dlg.save, "Could not add staff")
+
+    def _edit_staff(self, sid: str):
+        dlg = StaffDialog(self.db, self.backend, sid, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._run(dlg.save, "Could not update staff")
+
+    def _toggle_admin(self, sid: str, enabled: bool):
+        if not hasattr(self.backend, "set_admin_flag"):
+            self._run(lambda: self.backend.save_user(sid, {"isAdmin": enabled}), "Could not change admin access")
+        else:
+            self._run(lambda: self.backend.set_admin_flag(sid, enabled), "Could not change admin access")
+
+    def _toggle_active(self, sid: str, active: bool):
+        self._run(lambda: self.backend.save_user(sid, {"active": active}), "Could not update staff")
+
+    def _remove_staff(self, sid: str):
+        name = self.db.get("users", {}).get(sid, {}).get("name", sid)
+        reply = QMessageBox.question(self, "Remove staff", f"Remove {name} from the staff list?",
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._run(lambda: self.backend.delete_user(sid), "Could not remove staff")

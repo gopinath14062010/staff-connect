@@ -214,6 +214,7 @@ class HostedServerTests(unittest.TestCase):
         gate = self.client.post("/api/login", json={
             "profile": "security", "username": "security", "password": "security123"}).json()
         gate_auth = {"Authorization": "Bearer " + gate["token"]}
+        self.assertGreater(len(self.client.get("/api/state", headers=gate_auth).json()["timetable"]), 0)
         self.assertEqual(self.client.post("/api/action", json={
             "op": "put", "path": "timetable/tt_new",
             "value": {"day": "Monday", "start": "08:00", "end": "09:00",

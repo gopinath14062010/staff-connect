@@ -13,7 +13,17 @@ from datetime import datetime, timezone
 
 APP_NAME = "Staff Connect"
 DEMO_ADMIN_CODE = "ADMIN123"
+HOSTED_URL = "https://staff-connect-bv7i.onrender.com"
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.json")
+
+PROFILES = [
+    {"id": "front_desk", "label": "Front Desk"},
+    {"id": "office", "label": "Office & Admin"},
+    {"id": "teacher", "label": "Teacher"},
+    {"id": "non_teaching", "label": "Non-Teaching Staff"},
+    {"id": "transport", "label": "Transport"},
+    {"id": "security", "label": "Security"},
+]
 
 DEPARTMENT_COLORS = [
     "#4F46E5", "#0EA5E9", "#10B981", "#F59E0B",
@@ -305,7 +315,8 @@ def starter_structure() -> tuple[dict, dict]:
 
 def load_config() -> dict:
     default = {
-        "mode": "demo",
+        "mode": "hosted",
+        "hostedUrl": HOSTED_URL,
         "firebase": {"apiKey": "", "databaseURL": "", "projectId": ""},
         "schoolName": "School Staff",
     }

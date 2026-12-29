@@ -20,14 +20,15 @@ from PyQt6.QtWidgets import (
 )
 
 from .core import (
-    APP_NAME, DEMO_ADMIN_CODE, DEPARTMENT_COLORS, ROLES, load_config, now_iso,
-    save_config, slugify, starter_structure, uid, verify_code,
+    APP_NAME, DEMO_ADMIN_CODE, DEPARTMENT_COLORS, HOSTED_URL, PROFILES, ROLES, load_config,
+    now_iso, save_config, slugify, starter_structure, uid, verify_code,
 )
 from .dispatch import DispatchWidget
 from .storage import (
-    AuthError, Backend, BackendError, FirebaseAuth, LocalBackend,
+    AuthError, Backend, BackendError, FirebaseAuth, HostedBackend, LocalBackend,
     make_backend,
 )
+from .views import StaffWidget, TimetableWidget
 from .ui_style import (
     APP_QSS, align_center, dept_color, make_button, make_card, make_label,
     side_button_style,
@@ -233,6 +234,60 @@ class LoginDialog(QDialog):
             QApplication.restoreOverrideCursor()
 
 
+class HostedLoginDialog(QDialog):
+    """Profile + admin-assigned username/password sign-in for the shared hosted server."""
+
+    def __init__(self, config: dict, parent=None):
+        super().__init__(parent)
+        self.config = config
+        self.backend = HostedBackend(config)
+        self.result_data: dict = {}
+        self.setWindowTitle(f"{APP_NAME} — Sign in")
+        self.setFixedWidth(420)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(26, 24, 26, 24)
+        root.setSpacing(14)
+        root.addWidget(make_label("Welcome to Staff Connect", "headerTitle"))
+        root.addWidget(make_label("Choose your profile, then enter the login assigned by your admin.",
+                                 "headerSub", word_wrap=True))
+        form = QFormLayout()
+        form.setVerticalSpacing(10)
+        self.profile = QComboBox()
+        for item in PROFILES:
+            self.profile.addItem(item["label"], item["id"])
+        self.username = QLineEdit()
+        self.username.setPlaceholderText("Assigned by admin")
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.setPlaceholderText("Your password")
+        form.addRow("Profile", self.profile)
+        form.addRow("Username", self.username)
+        form.addRow("Password", self.password)
+        root.addLayout(form)
+        btn = make_button("Sign in", accent="true")
+        btn.clicked.connect(self._do_sign_in)
+        self.password.returnPressed.connect(self._do_sign_in)
+        root.addWidget(btn)
+        root.addWidget(make_label(
+            "Admin: choose Office & Admin, username admin, then your secret code. "
+            f"Server: {self.backend.url}", "headerSub", word_wrap=True))
+
+    def _do_sign_in(self):
+        username = self.username.text().strip()
+        if not username or not self.password.text():
+            QMessageBox.warning(self, "Missing details", "Enter your username and password.")
+            return
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
+        try:
+            self.result_data = self.backend.login(
+                self.profile.currentData(), username, self.password.text())
+            self.accept()
+        except (AuthError, BackendError) as exc:
+            QMessageBox.critical(self, "Sign in failed", str(exc))
+        finally:
+            QApplication.restoreOverrideCursor()
+
+
 class AdminCodeDialog(QDialog):
     """Set, change, or verify the shared admin secret code."""
 
@@ -303,19 +358,23 @@ class SettingsDialog(QDialog):
         root.setSpacing(14)
         root.addWidget(make_label("Backend mode", "headerTitle"))
         root.addWidget(make_label(
-            "Demo mode stores data only on this PC. Firebase mode syncs your desktop app and staff phones in real time.",
+            "Hosted mode shares live data with every phone and PC. Demo stores data only on this PC. "
+            "Firebase is an alternative live backend.",
             "headerSub", word_wrap=True
         ))
 
         form = QFormLayout()
         self.mode = QComboBox()
+        self.mode.addItem("Hosted (live, all devices)", "hosted")
         self.mode.addItem("Demo / offline test mode", "demo")
         self.mode.addItem("Firebase (live, multi-device)", "firebase")
-        idx = self.mode.findData(config.get("mode", "demo"))
+        idx = self.mode.findData(config.get("mode", "hosted"))
         self.mode.setCurrentIndex(max(0, idx))
         self.mode.currentIndexChanged.connect(self._toggle_firebase)
         form.addRow("Mode", self.mode)
 
+        self.hosted_url = QLineEdit(config.get("hostedUrl", HOSTED_URL))
+        form.addRow("Hosted server URL", self.hosted_url)
         fb = config.get("firebase", {})
         self.api_key = QLineEdit(fb.get("apiKey", ""))
         self.db_url = QLineEdit(fb.get("databaseURL", ""))
@@ -349,7 +408,9 @@ class SettingsDialog(QDialog):
         root.addLayout(actions)
 
     def _toggle_firebase(self):
-        enabled = self.mode.currentData() == "firebase"
+        mode = self.mode.currentData()
+        self.hosted_url.setEnabled(mode == "hosted")
+        enabled = mode == "firebase"
         for widget in (self.api_key, self.db_url, self.project_id):
             widget.setEnabled(enabled)
 
@@ -366,6 +427,7 @@ class SettingsDialog(QDialog):
     def _save(self):
         new_cfg = {
             "mode": self.mode.currentData(),
+            "hostedUrl": self.hosted_url.text().strip() or HOSTED_URL,
             "firebase": {
                 "apiKey": self.api_key.text().strip(),
                 "databaseURL": self.db_url.text().strip(),
@@ -694,6 +756,17 @@ class AdminPanel(QDialog):
 
     # --- Staff actions ---
     def _add_staff(self):
+        if self.backend.mode == "hosted":
+            dlg = StaffDialog(self.db, self.backend, parent=self)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            try:
+                dlg.save()
+                self.changed = True
+                self._refresh_from_backend()
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.critical(self, "Could not add staff", str(exc))
+            return
         name, ok = QInputDialog.getText(self, "Add staff member", "Full name:")
         if not ok or not name.strip():
             return
@@ -729,6 +802,17 @@ class AdminPanel(QDialog):
     def _edit_staff(self):
         user_id = self._selected_staff_id()
         if not user_id:
+            return
+        if self.backend.mode == "hosted":
+            dlg = StaffDialog(self.db, self.backend, user_id, self)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            try:
+                dlg.save()
+                self.changed = True
+                self._refresh_from_backend()
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.critical(self, "Could not update staff", str(exc))
             return
         user = self.db["users"][user_id]
         name, ok = QInputDialog.getText(self, "Edit staff member", "Full name:", text=user.get("name", ""))
@@ -1012,6 +1096,14 @@ class MainWindow(QMainWindow):
         nav_dispatch_row.addWidget(self.task_badge)
         side_lay.addLayout(nav_dispatch_row)
 
+        self.nav_timetable = make_button("  Timetable", sideAction="true")
+        self.nav_timetable.clicked.connect(lambda: self._switch_view("timetable"))
+        side_lay.addWidget(self.nav_timetable)
+
+        self.nav_staff = make_button("  Manage Staff", sideAction="true")
+        self.nav_staff.clicked.connect(lambda: self._switch_view("staff"))
+        side_lay.addWidget(self.nav_staff)
+
         divider_nav = QFrame()
         divider_nav.setObjectName("sideDivider")
         divider_nav.setFixedHeight(1)
@@ -1145,6 +1237,12 @@ class MainWindow(QMainWindow):
         self.dispatch_view = DispatchWidget(self.backend)
         self.dispatch_view.changed.connect(self.poller_poke)
         self.views.addWidget(self.dispatch_view)
+        self.timetable_view = TimetableWidget(self.backend)
+        self.timetable_view.changed.connect(self.poller_poke)
+        self.views.addWidget(self.timetable_view)
+        self.staff_view = StaffWidget(self.backend)
+        self.staff_view.changed.connect(self.poller_poke)
+        self.views.addWidget(self.staff_view)
         root.addWidget(self.views, 1)
         self.setCentralWidget(central)
 
@@ -1153,15 +1251,18 @@ class MainWindow(QMainWindow):
 
     def _switch_view(self, name: str):
         self.view = name
-        self.views.setCurrentIndex(1 if name == "dispatch" else 0)
-        self.nav_chat.setProperty("selected", "true" if name == "chat" else "false")
-        self.nav_dispatch.setProperty("selected", "true" if name == "dispatch" else "false")
-        self.nav_chat.style().unpolish(self.nav_chat)
-        self.nav_chat.style().polish(self.nav_chat)
-        self.nav_dispatch.style().unpolish(self.nav_dispatch)
-        self.nav_dispatch.style().polish(self.nav_dispatch)
+        self.views.setCurrentIndex({"chat": 0, "dispatch": 1, "timetable": 2, "staff": 3}.get(name, 0))
+        for key, btn in (("chat", self.nav_chat), ("dispatch", self.nav_dispatch),
+                         ("timetable", self.nav_timetable), ("staff", self.nav_staff)):
+            btn.setProperty("selected", "true" if key == name else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
         if name == "dispatch":
             self.dispatch_view.set_context(self.db, self.current_uid, self.is_admin)
+        elif name == "timetable":
+            self.timetable_view.set_context(self.db, self.current_uid, self.is_admin)
+        elif name == "staff":
+            self.staff_view.set_context(self.db, self.current_uid, self.is_admin)
 
     def _setup_poller(self):
         self.poller = Poller(self.backend)
@@ -1175,6 +1276,8 @@ class MainWindow(QMainWindow):
             uid_saved = self.session.get("activeUid", "usr_admin")
             self.backend.active_uid = uid_saved
             self.current_uid = uid_saved
+        elif self.backend.mode == "hosted":
+            self.current_uid = self.backend.uid or self.session.get("uid", "")
         else:
             self.current_uid = self.auth.local_id if self.auth else ""
             self._ensure_profile_exists()
@@ -1225,6 +1328,8 @@ class MainWindow(QMainWindow):
         self.db = db
         if self.backend.mode == "demo":
             self.current_uid = self.backend.active_uid
+        elif self.backend.mode == "hosted":
+            self.current_uid = self.backend.uid or self.session.get("uid", "")
         else:
             self.current_uid = self.auth.local_id if self.auth else ""
         self.admin_badge.setVisible(self.is_admin)
@@ -1242,6 +1347,11 @@ class MainWindow(QMainWindow):
                         if t.get("assignedTo") == self.current_uid and t.get("status") != "done")
         self.task_badge.setText(str(mine_open or open_tasks))
         self.dispatch_view.set_context(db, self.current_uid, self.is_admin)
+        self.timetable_view.set_context(db, self.current_uid, self.is_admin)
+        self.staff_view.set_context(db, self.current_uid, self.is_admin)
+        self.nav_staff.setVisible(self.is_admin)
+        if self.view == "staff" and not self.is_admin:
+            self._switch_view("chat")
         if self.view == "dispatch":
             self.nav_dispatch.setProperty("selected", "true")
         if self.selected is None or not self._selection_valid():
@@ -1571,6 +1681,12 @@ class MainWindow(QMainWindow):
             self.poller.poke()
 
     def _sign_out(self):
+        if self.backend.mode == "hosted":
+            self.backend.logout()
+            save_session({"mode": "hosted"})
+            self.close()
+            self.restart_requested = True
+            return
         if self.auth:
             self.auth.sign_out()
             save_session({"mode": "firebase"})
@@ -1606,7 +1722,23 @@ def run() -> int:
         session = load_session()
         auth = None
 
-        if config.get("mode") == "firebase":
+        if config.get("mode") == "hosted":
+            saved_token = session.get("token", "")
+            backend = make_backend(config, token=saved_token, uid_=session.get("uid", ""))
+            try:
+                backend.fetch_all()
+            except (AuthError, BackendError):
+                login = HostedLoginDialog(config)
+                if login.exec() != QDialog.DialogCode.Accepted:
+                    return 0
+                data = login.result_data
+                backend = make_backend(config, token=data["token"], uid_=data["uid"])
+                session["token"] = data["token"]
+                session["uid"] = data["uid"]
+                session["profile"] = login.profile.currentData()
+                session["mode"] = "hosted"
+                save_session(session)
+        elif config.get("mode") == "firebase":
             saved_auth = session.get("auth")
             if isinstance(saved_auth, dict) and saved_auth.get("idToken"):
                 auth = FirebaseAuth.from_dict(config["firebase"]["apiKey"], saved_auth)

@@ -40,6 +40,7 @@
     auth: null,
     selected: null, // { kind: 'channel'|'dm', id }
     view: 'chat',
+    canEditTimetable: false,
     poll: null,
     toastTimer: null,
   };
@@ -466,12 +467,12 @@
     $('taskCount').textContent = mineCount || openCount;
     $('sideTaskCount').textContent = mineCount || openCount;
     $('btnNewTask').classList.toggle('hidden', !canCreateTask(me.role, isAdmin()));
-    const canTimetable = isAdmin() || me.role === 'teacher';
-    $('viewTimetable').classList.toggle('hidden', !canTimetable);
-    $('sideTimetable').classList.toggle('hidden', !canTimetable);
-    $('btnAddPeriod').classList.toggle('hidden', !canTimetable);
-    $('ttMine').closest('label').classList.toggle('hidden', isAdmin() || !canTimetable);
-    if (!canTimetable && state.view === 'timetable') state.view = 'chat';
+    const canEditTimetable = isAdmin() || me.role === 'teacher';
+    state.canEditTimetable = canEditTimetable;
+    $('viewTimetable').classList.remove('hidden');
+    $('sideTimetable').classList.remove('hidden');
+    $('btnAddPeriod').classList.toggle('hidden', !canEditTimetable);
+    $('ttMine').closest('label').classList.toggle('hidden', isAdmin() || !canEditTimetable);
     const canStaff = isAdmin();
     $('viewStaff').classList.toggle('hidden', !canStaff);
     $('sideStaff').classList.toggle('hidden', !canStaff);
@@ -547,7 +548,7 @@
           <span class="tt-subject">${escapeHtml(p.subject || 'Period')}</span>
         </div>
         <div class="tt-meta">${escapeHtml(p.class || '')} • ${escapeHtml(teacherName)}${p.room ? ' • ' + escapeHtml(p.room) : ''}</div>`;
-      if (admin || p.teacherId === state.uid) {
+      if (state.canEditTimetable && (admin || p.teacherId === state.uid)) {
         const acts = document.createElement('div');
         acts.className = 'tt-actions';
         const edit = document.createElement('button');

@@ -2,10 +2,10 @@
 
 A department-based communication and **staff task dispatch** app for school staff, aligned with the *School Administration App* prototype (MVP 1: Peon/Runner Dispatch).
 
-- **Your laptop** runs the Windows desktop app with **admin access** (unlocked by your secret code).
-- **Staff on PCs** run the same desktop app in normal user mode.
-- **Staff on phones** open the included mobile web app (installable on Android home screen).
-- Everyone shares the same **Firebase Realtime Database**, so messages and task status appear within ~3 seconds on all devices.
+- **Your laptop** runs the Windows desktop app with **admin access** (choose *Office & Admin*, username `admin`, then your secret code).
+- **Staff on PCs** run the same desktop app with their admin-assigned username and password.
+- **Staff on phones** open the live web app (installable on Android home screen).
+- Everyone — laptops, PCs and phones — shares the **same hosted database on Render**, so messages, tasks, timetable and staff changes appear within ~3 seconds on every device.
 - An **offline demo mode** works immediately with no account or setup.
 
 Features:
@@ -17,7 +17,7 @@ Features:
 
 ## 1. Try it right now (Demo mode, no setup)
 
-Double-click `run.bat` in this folder (or run `python -m staff_connect`).
+Double-click `run.bat` in this folder (or run `python -m staff_connect`). By default the desktop app connects to the live hosted server (`config.json` → `"mode": "hosted"`), so it shares data with phones immediately. To try it fully offline, use **Settings & backend → Demo / offline test mode**.
 
 Demo mode comes preloaded with 5 departments, 7 channels, 10 staff across all prototype roles, announcements, a direct message, and 4 dispatch tasks in different statuses.
 
@@ -45,7 +45,8 @@ Starter non-teaching login: `support`/`support123` (also accepts any non-teacher
 
 **Admin Staff tab + Timetable tab:**
 - **Staff** (admin only): top tab bar on PC and phone, plus **👥 Manage Staff** in the ☰ menu. Search, filter by department/role, add or edit staff (name, department, role, login username/password, active), grant/revoke admin, disable or remove.
-- **Timetable** (admin + teachers only): top tab bar on PC and phone, plus **📅 Timetable** in the ☰ menu. Admins can add, edit and delete periods for any teacher; teachers see their own classes by default and can manage their own periods. Other profiles do not see the tab or the timetable data.
+- **Timetable** (visible to every profile on PC and phone): admins and teachers can add, edit and delete periods; teachers can filter to **My classes**. Other profiles see the weekly schedule read-only.
+- **Windows desktop app:** defaults to **Hosted (live, all devices)** with the same profile-card sign-in and the same **Messages | Dispatch Board | Timetable | Manage Staff** tabs. Choose **Demo / offline** or **Firebase** any time from **Settings & backend**.
 
 Share the live URL with staff. On Android Chrome: **⋮ → Add to Home screen**.
 
@@ -170,12 +171,12 @@ Each staff member has one job role (set by admin in **Admin Panel → Staff → 
 
 ## 6. Demo vs live data
 
-| | Demo mode | Firebase mode |
-| --- | --- | --- |
-| Where data is stored | `%LOCALAPPDATA%\StaffConnect\demo_db.json` on the PC (browser localStorage on phone) | Firebase Realtime Database |
-| Sync between devices | No | Yes (~3 second refresh) |
-| Admin code | `ADMIN123` (changeable in Admin Panel → Security) | The code you chose at first setup |
-| Accounts | Switch identities using `...` → Act as staff | Firebase Email/Password accounts |
+| | Demo mode | Hosted mode (default) | Firebase mode |
+| --- | --- | --- | --- |
+| Where data is stored | `%LOCALAPPDATA%\StaffConnect\demo_db.json` on the PC (browser localStorage on phone) | Render PostgreSQL (`data/hosted_db.json` locally) | Firebase Realtime Database |
+| Sync between devices | No | Yes (~3 second refresh, phones + PCs) | Yes (~3 second refresh) |
+| Admin code | `ADMIN123` (changeable in Admin Panel → Security) | `ADMIN123` (changeable live from Security tab) | The code you chose at first setup |
+| Accounts | Switch identities using `...` → Act as staff | Profile cards + admin-assigned username/password | Firebase Email/Password accounts |
 
 ## 7. Security notes
 
@@ -194,7 +195,8 @@ staff-connect/
 ├── requirements.txt
 ├── staff_connect/
 │   ├── core.py              # data model, hashing, demo seed
-│   ├── storage.py           # LocalBackend + FirebaseBackend + FirebaseAuth
+│   ├── storage.py           # LocalBackend + HostedBackend + FirebaseBackend + FirebaseAuth
+│   ├── views.py             # shared Timetable and Manage Staff desktop tabs
 │   ├── ui_style.py          # Qt stylesheet
 │   └── app.py               # desktop app
 └── web/                     # mobile web / PWA client (host this folder)
