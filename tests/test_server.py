@@ -104,7 +104,7 @@ class HostedServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/action", json={"op": "put", "path": "settings/schoolName"}).status_code, 401)
         profiles = self.client.get("/api/profiles").json()["profiles"]
         self.assertEqual([p["id"] for p in profiles],
-                         ["front_desk", "office", "teacher", "transport", "security"])
+                         ["front_desk", "office", "teacher", "non_teaching", "transport", "security"])
 
         good = self.client.post("/api/login", json={
             "profile": "security", "username": "security", "password": "security123"})
@@ -155,6 +155,59 @@ class HostedServerTests(unittest.TestCase):
             "profile": "office", "username": "admin", "password": "NEWOWNER99"})
         self.assertEqual(new.status_code, 200)
         self.assertTrue(new.json()["isAdmin"])
+
+    def test_non_teaching_profile(self):
+        ok = self.client.post("/api/login", json={
+            "profile": "non_teaching", "username": "support", "password": "support123"})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(ok.json()["uid"], "usr_support")
+        any_support = self.client.post("/api/login", json={
+            "profile": "non_teaching", "username": "security", "password": "security123"})
+        self.assertEqual(any_support.status_code, 200)
+        teacher = self.client.post("/api/login", json={
+            "profile": "non_teaching", "username": "teacher1", "password": "teacher123"})
+        self.assertEqual(teacher.status_code, 403)
+
+    def test_timetable_admin_and_teacher_permissions(self):
+        state = self.client.get("/api/state", headers=self.auth_for()).json()
+        self.assertGreaterEqual(len(state["timetable"]), 5)
+
+        # Non-teaching staff cannot see or change the timetable.
+        gate = self.client.post("/api/login", json={
+            "profile": "security", "username": "security", "password": "security123"}).json()
+        gate_auth = {"Authorization": "Bearer " + gate["token"]}
+        self.assertEqual(self.client.post("/api/action", json={
+            "op": "put", "path": "timetable/tt_new",
+            "value": {"day": "Monday", "start": "08:00", "end": "09:00",
+                      "subject": "Maths", "teacherId": "usr_math"}}, headers=gate_auth).status_code, 403)
+
+        teacher = self.client.post("/api/login", json={
+            "profile": "teacher", "username": "teacher1", "password": "teacher123"}).json()
+        teach_auth = {"Authorization": "Bearer " + teacher["token"]}
+        mine = self.client.post("/api/action", json={
+            "op": "put", "path": "timetable/tt_own",
+            "value": {"day": "Monday", "start": "11:15", "end": "12:00",
+                      "subject": "Algebra", "class": "Grade 7 A", "teacherId": "usr_math"}},
+            headers=teach_auth)
+        self.assertEqual(mine.status_code, 200, mine.text)
+        self.assertEqual(mine.json()["db"]["timetable"]["tt_own"]["teacherId"], "usr_math")
+
+        # A teacher cannot create or delete another teacher's period.
+        other = self.client.post("/api/action", json={
+            "op": "put", "path": "timetable/tt_other",
+            "value": {"day": "Monday", "start": "11:15", "end": "12:00",
+                      "subject": "Science", "teacherId": "usr_sci"}}, headers=teach_auth)
+        self.assertEqual(other.status_code, 403)
+        self.assertEqual(self.client.post("/api/action", json={
+            "op": "del", "path": "timetable/tt_other"}, headers=teach_auth).status_code, 403)
+
+        # Admin can add, edit and remove any period.
+        admin_add = self.act("put", "timetable/tt_own", value={
+            "day": "Tuesday", "start": "11:15", "end": "12:00",
+            "subject": "Geometry", "teacherId": "usr_math"})
+        self.assertEqual(admin_add.status_code, 200)
+        self.assertEqual(admin_add.json()["db"]["timetable"]["tt_own"]["day"], "Tuesday")
+        self.assertEqual(self.act("del", "timetable/tt_own").status_code, 200)
 
 
 class FakePostgresTests(unittest.TestCase):

@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from staff_connect.core import (
-    APP_NAME, DB_VERSION, DEMO_ADMIN_CODE, ROLES, TASK_STATUSES, can_assign_task,
+    APP_NAME, DAYS, DB_VERSION, DEMO_ADMIN_CODE, ROLES, TASK_STATUSES, can_assign_task,
     can_change_status, can_create_task, demo_seed, empty_db, hash_code, now_iso,
     verify_code,
 )
@@ -40,6 +40,8 @@ PROFILES = [
      "desc": "Coordinator, office staff and admin", "roles": ["admin", "coordinator"]},
     {"id": "teacher", "label": "Teacher", "icon": "📚", "color": "#10B981",
      "desc": "Faculty and department staff", "roles": ["teacher"]},
+    {"id": "non_teaching", "label": "Non-Teaching Staff", "icon": "🧰", "color": "#8B5CF6",
+     "desc": "Support, clerical and campus staff", "roles": ["non_teaching", "front_desk", "peon", "gate", "coordinator"]},
     {"id": "transport", "label": "Transport", "icon": "🚶", "color": "#0EA5E9",
      "desc": "Peon, runner and dispatch", "roles": ["peon"]},
     {"id": "security", "label": "Security", "icon": "🛡️", "color": "#EF4444",
@@ -55,6 +57,7 @@ DEFAULT_CREDENTIALS = {
     "usr_sci": ("teacher2", "teacher123"),
     "usr_eng": ("teacher3", "teacher123"),
     "usr_it": ("teacher4", "teacher123"),
+    "usr_support": ("support", "support123"),
     "usr_peon1": ("transport", "transport123"),
     "usr_peon2": ("suresh", "transport123"),
     "usr_gate": ("security", "security123"),
@@ -92,9 +95,24 @@ def set_credentials(db: dict, uid_: str, username: str, password: str) -> None:
         db["users"][uid_]["username"] = name
 
 
+def seed_timetable(db: dict) -> None:
+    from staff_connect.core import demo_seed
+    db["timetable"] = copy.deepcopy(demo_seed()["timetable"])
+
+
 def ensure_schema(db: dict) -> dict:
-    """Add login credentials/sessions to databases created before staff logins."""
+    """Add login credentials/sessions and newer seed data to existing databases."""
     db.setdefault("sessions", {})
+    if not db.get("settings", {}).get("timetableSeeded"):
+        if not db.get("timetable"):
+            seed_timetable(db)
+        db.setdefault("settings", {})["timetableSeeded"] = True
+    if not db.get("settings", {}).get("nonTeachingSeeded"):
+        db["users"].setdefault("usr_support", {
+            "name": "Ms. Joseph (Support Staff)", "email": "", "department": "dept_office",
+            "role": "non_teaching", "active": True, "createdAt": now_iso(),
+        })
+        db.setdefault("settings", {})["nonTeachingSeeded"] = True
     creds = db.setdefault("credentials", {})
     for uid_, (username, password) in DEFAULT_CREDENTIALS.items():
         if uid_ in db.get("users", {}) and uid_ not in creds:
@@ -107,6 +125,8 @@ def profile_matches(db: dict, user: dict, profile: str) -> bool:
     if not spec:
         return False
     role = user.get("role", "")
+    if profile == "non_teaching":
+        return role != "teacher"
     if role in spec["roles"]:
         return True
     # Office profile also includes any staff member in the Administration department.
@@ -426,6 +446,33 @@ def apply_action(body: dict, actor: str) -> dict:
                         raise HTTPException(status_code=403, detail="Your role cannot assign tasks")
                 existing.update(patch)
             return "ok"
+
+        if root == "timetable":
+            if not (admin or role == "teacher"):
+                raise HTTPException(status_code=403, detail="Timetable is available to admins and teachers")
+            entry_id = parts[1] if len(parts) > 1 else ""
+            if op == "del":
+                if not admin:
+                    existing = db.get("timetable", {}).get(entry_id)
+                    if not existing or existing.get("teacherId") != actor:
+                        raise HTTPException(status_code=403, detail="Teachers can only remove their own periods")
+                db.get("timetable", {}).pop(entry_id, None)
+                return "ok"
+            if op == "put":
+                entry = dict(value or {})
+                day = str(entry.get("day", ""))
+                if day not in DAYS:
+                    raise HTTPException(status_code=400, detail="Choose a valid day")
+                if not admin and entry.get("teacherId") != actor:
+                    raise HTTPException(status_code=403, detail="Teachers can only add or edit their own periods")
+                existing = db.get("timetable", {}).get(entry_id)
+                if not admin and existing and existing.get("teacherId") != actor:
+                    raise HTTPException(status_code=403, detail="Teachers can only edit their own periods")
+                entry["id"] = entry_id or entry.get("id") or f"tt_{secrets.token_hex(5)}"
+                entry.setdefault("createdAt", now_iso())
+                db.setdefault("timetable", {})[entry["id"]] = entry
+                return "ok"
+            raise HTTPException(status_code=400, detail="Invalid timetable operation")
 
         raise HTTPException(status_code=400, detail=f"Unsupported path: {path}")
 

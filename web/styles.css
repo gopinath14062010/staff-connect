@@ -160,6 +160,16 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-w
 .task-meta .overdue { color: #B91C1C; font-weight: 700; }
 .task-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 4px; }
 .task-actions .btn { padding: 6px 11px; font-size: 12px; }
+/* Timetable */
+.tt-check { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.tt-group-title { font-size: 11px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); margin: 8px 0 2px; }
+.tt-card { background: #FFF; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 11px; padding: 11px 14px; display: flex; flex-direction: column; gap: 5px; }
+.tt-top { display: flex; align-items: center; gap: 10px; }
+.tt-time { font-size: 12px; font-weight: 700; color: var(--accent); background: #EEF2FF; padding: 3px 9px; border-radius: 8px; white-space: nowrap; }
+.tt-subject { font-size: 14px; font-weight: 700; flex: 1; min-width: 0; }
+.tt-meta { font-size: 11px; color: var(--muted); }
+.tt-actions { display: flex; gap: 6px; margin-top: 2px; }
+.tt-actions .btn { padding: 5px 10px; font-size: 11px; }
 .modal-body .form-fields { display: flex; flex-direction: column; gap: 11px; }
 .modal-body textarea { min-height: 70px; resize: vertical; }
 @media (max-width: 760px) {

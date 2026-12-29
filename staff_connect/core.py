@@ -26,9 +26,12 @@ ROLES = {
     "front_desk": "Front Desk",
     "coordinator": "Coordinator / Principal",
     "teacher": "Teacher",
+    "non_teaching": "Non-Teaching Staff",
     "peon": "Peon / Runner",
     "gate": "Gate Security",
 }
+
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 TASK_TYPES = [
     "Call a student",
@@ -145,6 +148,7 @@ def empty_db() -> dict:
         "dms": {},
         "dmMessages": {},
         "tasks": {},
+        "timetable": {},
     }
 
 
@@ -165,6 +169,7 @@ def demo_seed() -> dict:
         ("usr_sci", "Mr. Okafor", "dept_science", "teacher"),
         ("usr_eng", "Mrs. Chen", "dept_english", "teacher"),
         ("usr_it", "Mr. Brooks", "dept_it", "teacher"),
+        ("usr_support", "Ms. Joseph (Support Staff)", "dept_office", "non_teaching"),
         ("usr_peon1", "Ravi (Peon)", "", "peon"),
         ("usr_peon2", "Suresh (Runner)", "", "peon"),
         ("usr_gate", "Gate Officer", "", "gate"),
@@ -267,6 +272,27 @@ def demo_seed() -> dict:
          "Two boxes, handle with care.", "Science Lab", "in_progress")
     task("Escort visitor to Principal's office", "usr_peon2", "Escort visitor",
          "Visitor has an appointment at 11 AM.", "Main Gate", "done")
+
+    # Sample weekly timetable for admins and teachers
+    periods = [
+        ("Monday", "08:30", "09:15", "Mathematics", "Grade 9 A", "usr_math", "Room 101"),
+        ("Monday", "09:20", "10:05", "English", "Grade 8 B", "usr_eng", "Room 103"),
+        ("Monday", "10:20", "11:05", "Science", "Grade 10 A", "usr_sci", "Science Lab"),
+        ("Tuesday", "08:30", "09:15", "Science", "Grade 9 A", "usr_sci", "Science Lab"),
+        ("Tuesday", "09:20", "10:05", "Mathematics", "Grade 10 B", "usr_math", "Room 101"),
+        ("Wednesday", "08:30", "09:15", "English", "Grade 9 A", "usr_eng", "Room 103"),
+        ("Wednesday", "10:20", "11:05", "IT", "Grade 8 A", "usr_it", "Computer Lab"),
+        ("Thursday", "09:20", "10:05", "Mathematics", "Grade 8 B", "usr_math", "Room 101"),
+        ("Friday", "08:30", "09:15", "Science", "Grade 8 A", "usr_sci", "Science Lab"),
+        ("Friday", "10:20", "11:05", "IT", "Grade 9 B", "usr_it", "Computer Lab"),
+    ]
+    for day, start, end, subject, klass, teacher_id, room in periods:
+        tid = "tt_" + uid("p").replace("p_", "")
+        db["timetable"][tid] = {
+            "id": tid, "day": day, "start": start, "end": end,
+            "subject": subject, "class": klass, "teacherId": teacher_id,
+            "room": room, "createdAt": now_iso(),
+        }
 
     return db
 

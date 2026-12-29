@@ -61,6 +61,49 @@ class WebSmokeTest(unittest.TestCase):
             self.assertEqual(errors, [], f"Browser JS errors: {errors}")
             browser.close()
 
+    def test_timetable_tab_for_admin_and_teachers_only(self):
+        exe = next(p for p in BROWSER_CANDIDATES if os.path.exists(p))
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=exe, headless=True)
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(WEB_URL)
+            page.evaluate("localStorage.clear()")
+            page.reload()
+            page.wait_for_selector("#appShell:not(.hidden)")
+
+            # Admin sees the Timetable tab and sample periods
+            page.click("#openDrawer")
+            self.assertTrue(page.locator("#sideTimetable").is_visible())
+            page.click("#sideTimetable")
+            page.wait_for_selector("#timetableView:not(.hidden)")
+            self.assertGreaterEqual(page.locator("#timetableList .tt-card").count(), 5)
+
+            # Admin adds a period
+            page.click("#btnAddPeriod")
+            page.fill("#modalRoot form input[name=subject]", "History")
+            page.fill("#modalRoot form input[name=class]", "Grade 6 A")
+            page.click("#modalRoot form button[type=submit]")
+            page.wait_for_selector("#timetableList .tt-card:has-text('History')")
+
+            # Teacher sees only their own periods by default
+            page.click("#openDrawer")
+            page.click("#btnMenu")
+            page.get_by_role("button", name="Act as: Ms. Rivera").click()
+            page.wait_for_selector("label.tt-check:not(.hidden)")
+            page.click("#sideTimetable")
+            self.assertGreater(page.locator("#timetableList .tt-card").count(), 0)
+
+            # Security does not see the tab
+            page.click("#openDrawer")
+            page.click("#btnMenu")
+            page.get_by_role("button", name="Act as: Gate Officer").click()
+            page.wait_for_selector("#sideTimetable", state="hidden")
+            self.assertFalse(page.locator("#sideTimetable").is_visible())
+            self.assertEqual(errors, [], f"Browser JS errors: {errors}")
+            browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

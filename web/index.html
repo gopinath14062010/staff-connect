@@ -77,6 +77,7 @@
 
       <button id="sideChat" class="side-action side-nav active" type="button">&#128172;  Messages</button>
       <button id="sideTasks" class="side-action side-nav" type="button">&#9989;  Dispatch Board <span id="sideTaskCount" class="side-count">0</span></button>
+      <button id="sideTimetable" class="side-action side-nav hidden" type="button">&#128197;  Timetable</button>
 
       <div class="side-section">
         <span>CHANNELS</span>
@@ -110,6 +111,7 @@
         <div class="view-switch">
           <button id="viewChat" class="vbtn active" type="button">Chat</button>
           <button id="viewTasks" class="vbtn" type="button">Tasks <span id="taskCount" class="badge">0</span></button>
+          <button id="viewTimetable" class="vbtn hidden" type="button">Timetable</button>
         </div>
         <div class="header-text">
           <div id="headerTitle" class="header-title">Select a channel</div>
@@ -147,6 +149,23 @@
           </div>
         </div>
         <div id="taskList" class="task-list"></div>
+      </section>
+
+      <!-- Timetable view (admin + teachers) -->
+      <section id="timetableView" class="view hidden">
+        <div class="tasks-toolbar">
+          <div id="ttStats" class="stats"></div>
+          <div class="row">
+            <select id="ttDay">
+              <option value="all">All days</option>
+              <option>Monday</option><option>Tuesday</option><option>Wednesday</option>
+              <option>Thursday</option><option>Friday</option><option>Saturday</option>
+            </select>
+            <label class="tt-check hidden"><input id="ttMine" type="checkbox" checked> My classes</label>
+            <button id="btnAddPeriod" class="btn primary small hidden" type="button">+ Add period</button>
+          </div>
+        </div>
+        <div id="timetableList" class="task-list"></div>
       </section>
     </main>
   </div>
