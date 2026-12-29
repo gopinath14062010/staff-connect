@@ -27,6 +27,8 @@ class WebSmokeTest(unittest.TestCase):
             page.reload()
 
             page.wait_for_selector("#appShell:not(.hidden)")
+            self.assertTrue(page.locator("#profileScreen").is_hidden())
+            self.assertLess(page.locator(".header").bounding_box()["y"], 100)
             self.assertGreater(page.locator("#channelList .side-item").count(), 5)
             self.assertGreater(page.locator("#chatContainer .bubble").count(), 0)
 

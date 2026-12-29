@@ -1017,6 +1017,7 @@
   };
   function showApp() {
     $('loginScreen').classList.add('hidden');
+    $('profileScreen').classList.add('hidden');
     $('appShell').classList.remove('hidden');
     sync();
     if (!state.poll) state.poll = setInterval(sync, 3000);
