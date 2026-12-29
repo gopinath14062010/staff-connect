@@ -186,6 +186,16 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-w
 #staffView .tasks-toolbar input[type=search] { min-width: 160px; flex: 2; }
 .modal-body .form-fields { display: flex; flex-direction: column; gap: 11px; }
 .modal-body textarea { min-height: 70px; resize: vertical; }
+.update-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 200;
+  background: #4F46E5; color: #fff; display: flex; align-items: center;
+  justify-content: center; gap: 12px; padding: 8px 12px; font-size: 13px; font-weight: 600;
+}
+.update-banner button {
+  background: #fff; color: #4F46E5; border: 0; border-radius: 7px;
+  padding: 5px 12px; font-weight: 700; cursor: pointer;
+}
+
 @media (max-width: 760px) {
   .header { height: auto; min-height: 56px; flex-wrap: wrap; padding: 8px 12px; row-gap: 8px; gap: 6px; }
   .view-switch { display: flex; order: 3; width: 100%; justify-content: space-around; }

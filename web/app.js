@@ -1505,6 +1505,12 @@
   // ------------------------------------------------------------------
   async function init() {
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'STAFF_CONNECT_UPDATED') {
+          $('updateBanner').classList.remove('hidden');
+        }
+      });
+      $('btnUpdateNow').addEventListener('click', () => location.reload());
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
     if (state.mode === 'demo') {

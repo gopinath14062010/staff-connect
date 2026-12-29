@@ -7,9 +7,13 @@
   <meta name="description" content="Department-based school staff communication and task dispatch">
   <title>Staff Connect</title>
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
+  <div id="updateBanner" class="update-banner hidden">
+    <span>New version available — tap to refresh</span>
+    <button id="btnUpdateNow" type="button">Refresh</button>
+  </div>
   <!-- Login screen (Firebase mode) -->
   <section id="loginScreen" class="login-screen hidden">
     <div class="login-card">
@@ -190,7 +194,7 @@
   <div id="modalRoot" class="modal-root hidden"></div>
   <div id="toast" class="toast hidden"></div>
 
-  <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script src="config.js?v=6"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>
