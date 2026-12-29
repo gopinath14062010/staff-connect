@@ -12,6 +12,7 @@ Features:
 - **Dispatch Board (MVP 1):** front desk/coordinator creates a task → peon/runner gets it on their screen → 1-tap **Accept → Start → Done / Report issue** → everyone sees the live status board, overload/overdue indicators, and a full audit history.
 - **Department channels:** all-staff channel, department channels, admin announcements with pinning, and direct messages.
 - **Admin controls:** staff, job roles, departments, channels, announcements, task assignment/deletion, and an admin secret code.
+- **School-branded design:** custom school crest, academic navy/gold/blue theme, role-based sign-in portal, and consistent layout on phones, PCs and the Windows desktop app.
 
 ---
 
