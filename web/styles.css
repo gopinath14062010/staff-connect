@@ -187,8 +187,9 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-w
 .modal-body .form-fields { display: flex; flex-direction: column; gap: 11px; }
 .modal-body textarea { min-height: 70px; resize: vertical; }
 @media (max-width: 760px) {
-  .view-switch { display: none; }
-  .header { gap: 6px; }
+  .header { height: auto; min-height: 56px; flex-wrap: wrap; padding: 8px 12px; row-gap: 8px; gap: 6px; }
+  .view-switch { display: flex; order: 3; width: 100%; justify-content: space-around; }
+  .view-switch .vbtn { flex: 1; text-align: center; padding: 8px 6px; }
   .tasks-toolbar { padding: 10px 12px; }
   .task-list { padding: 12px; }
 }

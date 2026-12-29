@@ -73,10 +73,9 @@ class WebSmokeTest(unittest.TestCase):
             page.reload()
             page.wait_for_selector("#appShell:not(.hidden)")
 
-            # Admin sees the Timetable tab and sample periods
-            page.click("#openDrawer")
-            self.assertTrue(page.locator("#sideTimetable").is_visible())
-            page.click("#sideTimetable")
+            # Admin sees the Timetable tab on a phone and sample periods
+            self.assertTrue(page.locator("#viewTimetable").is_visible())
+            page.click("#viewTimetable")
             page.wait_for_selector("#timetableView:not(.hidden)")
             self.assertGreaterEqual(page.locator("#timetableList .tt-card").count(), 5)
 
@@ -92,15 +91,16 @@ class WebSmokeTest(unittest.TestCase):
             page.click("#btnMenu")
             page.get_by_role("button", name="Act as: Ms. Rivera").click()
             page.wait_for_selector("label.tt-check:not(.hidden)")
-            page.click("#sideTimetable")
+            page.click("#closeDrawer")
+            page.click("#viewTimetable")
             self.assertGreater(page.locator("#timetableList .tt-card").count(), 0)
 
             # Security does not see the tab
             page.click("#openDrawer")
             page.click("#btnMenu")
             page.get_by_role("button", name="Act as: Gate Officer").click()
-            page.wait_for_selector("#sideTimetable", state="hidden")
-            self.assertFalse(page.locator("#sideTimetable").is_visible())
+            page.wait_for_selector("#viewTimetable", state="hidden")
+            self.assertFalse(page.locator("#viewTimetable").is_visible())
             self.assertEqual(errors, [], f"Browser JS errors: {errors}")
             browser.close()
 
@@ -116,9 +116,8 @@ class WebSmokeTest(unittest.TestCase):
             page.reload()
             page.wait_for_selector("#appShell:not(.hidden)")
 
-            page.click("#openDrawer")
-            self.assertTrue(page.locator("#sideStaff").is_visible())
-            page.click("#sideStaff")
+            self.assertTrue(page.locator("#viewStaff").is_visible())
+            page.click("#viewStaff")
             page.wait_for_selector("#staffView:not(.hidden)")
             self.assertGreaterEqual(page.locator("#staffList .staff-card").count(), 10)
 
@@ -144,8 +143,9 @@ class WebSmokeTest(unittest.TestCase):
             page.click("#openDrawer")
             page.click("#btnMenu")
             page.get_by_role("button", name="Act as: Ravi (Peon)").click()
-            page.wait_for_selector("#sideStaff", state="hidden")
-            self.assertFalse(page.locator("#sideStaff").is_visible())
+            page.wait_for_selector("#viewStaff", state="hidden")
+            page.click("#closeDrawer")
+            self.assertFalse(page.locator("#viewStaff").is_visible())
             self.assertEqual(errors, [], f"Browser JS errors: {errors}")
             browser.close()
 
