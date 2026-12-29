@@ -43,7 +43,9 @@ Demo mode comes preloaded with 5 departments, 7 channels, 10 staff across all pr
 
 Starter non-teaching login: `support`/`support123` (also accepts any non-teacher staff login).
 
-**Timetable tab (admin + teachers only):** Admins and teachers see **📅 Timetable** in the menu / top bar. Admins can add, edit and delete periods for any teacher; teachers see their own classes by default and can manage their own periods. Other profiles do not see the tab or the timetable data.
+**Admin Staff tab + Timetable tab:**
+- **Staff** (admin only): top tab bar on PC and phone, plus **👥 Manage Staff** in the ☰ menu. Search, filter by department/role, add or edit staff (name, department, role, login username/password, active), grant/revoke admin, disable or remove.
+- **Timetable** (admin + teachers only): top tab bar on PC and phone, plus **📅 Timetable** in the ☰ menu. Admins can add, edit and delete periods for any teacher; teachers see their own classes by default and can manage their own periods. Other profiles do not see the tab or the timetable data.
 
 Share the live URL with staff. On Android Chrome: **⋮ → Add to Home screen**.
 
