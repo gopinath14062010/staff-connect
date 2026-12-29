@@ -81,14 +81,24 @@ class WebSmokeTest(unittest.TestCase):
             page.wait_for_selector("#timetableView:not(.hidden)")
             self.assertGreaterEqual(page.locator("#timetableList .tt-card").count(), 5)
 
-            # Admin adds a period
+            # Admin assigns a period to a specific staff member and edits its time
             page.click("#btnAddPeriod")
             page.fill("#modalRoot form input[name=subject]", "History")
             page.fill("#modalRoot form input[name=class]", "Grade 6 A")
+            page.select_option("#modalRoot form select[name=teacherId]", "usr_math")
             page.click("#modalRoot form button[type=submit]")
             page.wait_for_selector("#timetableList .tt-card:has-text('History')")
+            self.assertIn("Ms. Rivera", page.locator("#timetableList .tt-card:has-text('History')").inner_text())
+            page.locator("#timetableList .tt-card:has-text('History') button", has_text="Edit time").click()
+            page.fill("#modalRoot form input[name=start]", "13:30")
+            page.fill("#modalRoot form input[name=end]", "14:15")
+            page.click("#modalRoot form button[type=submit]")
+            page.wait_for_selector("#timetableList .tt-card:has-text('13:30 – 14:15')")
+            page.select_option("#ttStaffFilter", "usr_math")
+            self.assertGreater(page.locator("#timetableList .tt-card").count(), 0)
+            page.select_option("#ttStaffFilter", "all")
 
-            # Teacher sees only their own periods by default
+            # Teacher sees only their own periods by default, read-only
             page.click("#openDrawer")
             page.click("#btnMenu")
             page.get_by_role("button", name="Act as: Ms. Rivera").click()
@@ -96,6 +106,8 @@ class WebSmokeTest(unittest.TestCase):
             page.click("#closeDrawer")
             page.click("#viewTimetable")
             self.assertGreater(page.locator("#timetableList .tt-card").count(), 0)
+            self.assertEqual(page.locator("#btnAddPeriod").is_visible(), False)
+            self.assertEqual(page.locator("#timetableList .tt-actions").count(), 0)
 
             # Security can view the timetable read-only, with no add button
             page.click("#openDrawer")

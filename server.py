@@ -453,26 +453,27 @@ def apply_action(body: dict, actor: str) -> dict:
             return "ok"
 
         if root == "timetable":
-            if not (admin or role == "teacher"):
-                raise HTTPException(status_code=403, detail="Timetable is available to admins and teachers")
+            if not admin:
+                raise HTTPException(status_code=403, detail="Only the school admin can manage the timetable")
             entry_id = parts[1] if len(parts) > 1 else ""
             if op == "del":
-                if not admin:
-                    existing = db.get("timetable", {}).get(entry_id)
-                    if not existing or existing.get("teacherId") != actor:
-                        raise HTTPException(status_code=403, detail="Teachers can only remove their own periods")
                 db.get("timetable", {}).pop(entry_id, None)
                 return "ok"
             if op == "put":
+                import re
                 entry = dict(value or {})
                 day = str(entry.get("day", ""))
                 if day not in DAYS:
                     raise HTTPException(status_code=400, detail="Choose a valid day")
-                if not admin and entry.get("teacherId") != actor:
-                    raise HTTPException(status_code=403, detail="Teachers can only add or edit their own periods")
-                existing = db.get("timetable", {}).get(entry_id)
-                if not admin and existing and existing.get("teacherId") != actor:
-                    raise HTTPException(status_code=403, detail="Teachers can only edit their own periods")
+                for key in ("start", "end"):
+                    clock = str(entry.get(key, ""))
+                    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", clock):
+                        raise HTTPException(status_code=400, detail=f"Enter a valid {key} time (HH:MM)")
+                if str(entry["end"]) <= str(entry["start"]):
+                    raise HTTPException(status_code=400, detail="End time must be after start time")
+                staff_id = str(entry.get("teacherId", ""))
+                if staff_id and staff_id not in db.get("users", {}):
+                    raise HTTPException(status_code=404, detail="Assigned staff member not found")
                 entry["id"] = entry_id or entry.get("id") or f"tt_{secrets.token_hex(5)}"
                 entry.setdefault("createdAt", now_iso())
                 db.setdefault("timetable", {})[entry["id"]] = entry

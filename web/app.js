@@ -473,12 +473,14 @@
     $('taskCount').textContent = mineCount || openCount;
     $('sideTaskCount').textContent = mineCount || openCount;
     $('btnNewTask').classList.toggle('hidden', !canCreateTask(me.role, isAdmin()));
-    const canEditTimetable = isAdmin() || me.role === 'teacher';
+    const canEditTimetable = isAdmin();
     state.canEditTimetable = canEditTimetable;
     $('viewTimetable').classList.remove('hidden');
     $('sideTimetable').classList.remove('hidden');
     $('btnAddPeriod').classList.toggle('hidden', !canEditTimetable);
-    $('ttMine').closest('label').classList.toggle('hidden', isAdmin() || !canEditTimetable);
+    $('ttStaffWrap').classList.toggle('hidden', !canEditTimetable);
+    $('ttMine').closest('label').classList.toggle('hidden', canEditTimetable);
+    if (canEditTimetable) populateStaffFilter();
     const canStaff = isAdmin();
     $('viewStaff').classList.toggle('hidden', !canStaff);
     $('sideStaff').classList.toggle('hidden', !canStaff);
@@ -517,24 +519,49 @@
     if (view === 'staff') renderStaffView();
   }
 
+  function activeStaff() {
+    return Object.entries(state.db.users || {})
+      .filter(([, u]) => u.active !== false)
+      .sort((a, b) => String(a[1].name || a[0]).localeCompare(String(b[1].name || b[0])));
+  }
+
+  function staffOptionsHtml(selectedId) {
+    return activeStaff().map(([id, u]) => {
+      const role = ROLES[u.role] || 'Staff';
+      return `<option value="${escapeHtml(id)}" ${selectedId === id ? 'selected' : ''}>${escapeHtml(u.name || id)} — ${escapeHtml(role)}</option>`;
+    }).join('');
+  }
+
+  function populateStaffFilter() {
+    const sel = $('ttStaffFilter');
+    const current = sel.value || 'all';
+    sel.innerHTML = '<option value="all">All staff</option>' + staffOptionsHtml('');
+    sel.value = activeStaff().some(([id]) => id === current) ? current : 'all';
+  }
+
   function renderTimetable() {
     const db = state.db;
     const admin = isAdmin();
-    const me = db.users?.[state.uid] || {};
     const all = Object.values(db.timetable || {});
     const mineOnly = !admin && $('ttMine').checked;
     const dayFilter = $('ttDay').value || 'all';
-    let items = all.filter((p) => (dayFilter === 'all' || p.day === dayFilter)
-      && (!mineOnly || p.teacherId === state.uid));
+    const staffFilter = admin ? ($('ttStaffFilter').value || 'all') : 'all';
+    const items = all.filter((p) => (dayFilter === 'all' || p.day === dayFilter)
+      && (!mineOnly || p.teacherId === state.uid)
+      && (staffFilter === 'all' || p.teacherId === staffFilter));
     items.sort((a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day)
       || String(a.start).localeCompare(String(b.start)));
+    const staffCount = new Set(items.map((p) => p.teacherId)).size;
     $('ttStats').innerHTML = `<span class="stat">Periods: ${items.length}</span>`
-      + `<span class="stat">Weekdays with classes: ${new Set(items.map((p) => p.day)).size}</span>`;
+      + `<span class="stat">Assigned staff: ${staffCount}</span>`
+      + `<span class="stat">Days: ${new Set(items.map((p) => p.day)).size}</span>`;
 
     const list = $('timetableList');
     list.innerHTML = '';
     if (!items.length) {
-      list.innerHTML = '<p class="empty-chat">No periods scheduled in this view.</p>';
+      list.innerHTML = admin
+        ? '<p class="empty-chat">No periods assigned for this filter. Click <b>Assign period</b> to schedule one.</p>'
+        : '<p class="empty-chat">No periods have been assigned to you yet.</p>';
       return;
     }
     let lastDay = '';
@@ -546,56 +573,97 @@
         h.textContent = p.day;
         list.appendChild(h);
       }
+      const staff = db.users?.[p.teacherId];
+      const staffName = staff?.name || 'Unassigned';
       const card = document.createElement('div');
       card.className = 'tt-card';
-      const teacherName = db.users?.[p.teacherId]?.name || 'Unassigned';
       card.innerHTML = `<div class="tt-top">
-          <span class="tt-time">${escapeHtml(p.start || '')} – ${escapeHtml(p.end || '')}</span>
+          <span class="${admin ? 'tt-time tt-time-btn' : 'tt-time'}" ${admin ? 'title="Click to edit day & time"' : ''}>${escapeHtml(p.start || '')} – ${escapeHtml(p.end || '')}</span>
           <span class="tt-subject">${escapeHtml(p.subject || 'Period')}</span>
+          <span class="staff-chip">${escapeHtml(staffName)}</span>
         </div>
-        <div class="tt-meta">${escapeHtml(p.class || '')} • ${escapeHtml(teacherName)}${p.room ? ' • ' + escapeHtml(p.room) : ''}</div>`;
-      if (state.canEditTimetable && (admin || p.teacherId === state.uid)) {
+        <div class="tt-meta">Assigned to <b>${escapeHtml(staffName)}</b>${staff ? ` (${escapeHtml(ROLES[staff.role] || 'Staff')})` : ''}${p.class ? ' • ' + escapeHtml(p.class) : ''}${p.room ? ' • ' + escapeHtml(p.room) : ''}</div>`;
+      if (admin) {
         const acts = document.createElement('div');
         acts.className = 'tt-actions';
-        const edit = document.createElement('button');
-        edit.type = 'button'; edit.className = 'btn small'; edit.textContent = 'Edit';
-        edit.onclick = () => showPeriodDialog(p);
-        const del = document.createElement('button');
-        del.type = 'button'; del.className = 'btn small danger'; del.textContent = 'Delete';
-        del.onclick = () => { if (confirm('Delete this period?')) del(`timetable/${p.id}`).catch(showErr); };
-        acts.append(edit, del);
+        const mk = (label, cls, fn) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = cls; b.textContent = label;
+          b.onclick = fn;
+          return b;
+        };
+        acts.append(
+          mk('Edit time', 'btn small', () => showTimeDialog(p)),
+          mk('Reassign', 'btn small', () => showAssignDialog(p)),
+          mk('Edit', 'btn small', () => showPeriodDialog(p)),
+          mk('Delete', 'btn small danger', () => {
+            if (confirm('Delete this period?')) del(`timetable/${p.id}`).catch(showErr);
+          }),
+        );
         card.appendChild(acts);
+        if (card.querySelector('.tt-time-btn')) {
+          card.querySelector('.tt-time-btn').onclick = () => showTimeDialog(p);
+        }
       }
       list.appendChild(card);
     });
   }
 
+  function showTimeDialog(period) {
+    openFormModal('Edit day & time', `
+      <label>Day<select name="day">${DAYS.map((d) => `<option ${period.day === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
+      <div class="row"><label style="flex:1">Start time<input name="start" type="time" value="${escapeHtml(period.start || '08:30')}" required></label>
+      <label style="flex:1">End time<input name="end" type="time" value="${escapeHtml(period.end || '09:15')}" required></label></div>
+      <div class="hint">Quick presets: ${['08:30|09:15', '09:30|10:15', '10:30|11:15', '11:30|12:15', '13:30|14:15', '14:30|15:15']
+        .map((t) => { const [s, e] = t.split('|'); return `<button type="button" class="btn small tt-preset" data-start="${s}" data-end="${e}">${s}–${e}</button>`; }).join(' ')}</div>
+    `, async (form) => {
+      await put(`timetable/${period.id}`, {
+        ...period, day: form.day.value, start: form.start.value, end: form.end.value,
+      });
+      toast('Time updated.');
+    });
+    document.querySelectorAll('.tt-preset').forEach((btn) => {
+      btn.onclick = () => {
+        const form = $('modalRoot').querySelector('form');
+        form.start.value = btn.dataset.start;
+        form.end.value = btn.dataset.end;
+      };
+    });
+  }
+
+  function showAssignDialog(period) {
+    openFormModal('Assign period to staff', `
+      <div class="hint">${escapeHtml(period.subject || 'Period')} · ${escapeHtml(period.day)} ${escapeHtml(period.start || '')}–${escapeHtml(period.end || '')}</div>
+      <label>Staff member<select name="teacherId">${staffOptionsHtml(period.teacherId)}</select></label>
+    `, async (form) => {
+      await put(`timetable/${period.id}`, { ...period, teacherId: form.teacherId.value });
+      toast('Staff assignment updated.');
+    });
+  }
+
   function showPeriodDialog(period) {
-    const admin = isAdmin();
+    if (!isAdmin()) return;
     const editing = Boolean(period);
-    const teacherOptions = Object.entries(state.db.users || {})
-      .filter(([, u]) => u.active !== false && (u.role === 'teacher' || u.role === 'admin' || u.role === 'coordinator'))
-      .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)))
-      .map(([id, u]) => `<option value="${escapeHtml(id)}" ${period?.teacherId === id ? 'selected' : ''}>${escapeHtml(u.name || id)}</option>`).join('');
-    openFormModal(editing ? 'Edit period' : 'Add period', `
+    const defaultStaff = period?.teacherId || activeStaff()[0]?.[0] || state.uid;
+    openFormModal(editing ? 'Edit period' : 'Assign period to staff', `
+      <label>Assign to staff<select name="teacherId">${staffOptionsHtml(defaultStaff)}</select></label>
       <label>Day<select name="day">${DAYS.map((d) => `<option ${period?.day === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
-      <div class="row"><label style="flex:1">Start<input name="start" type="time" value="${escapeHtml(period?.start || '08:30')}" required></label>
-      <label style="flex:1">End<input name="end" type="time" value="${escapeHtml(period?.end || '09:15')}" required></label></div>
+      <div class="row"><label style="flex:1">Start time<input name="start" type="time" value="${escapeHtml(period?.start || '08:30')}" required></label>
+      <label style="flex:1">End time<input name="end" type="time" value="${escapeHtml(period?.end || '09:15')}" required></label></div>
       <label>Subject<input name="subject" value="${escapeHtml(period?.subject || '')}" required placeholder="e.g. Mathematics"></label>
       <div class="row"><label style="flex:1">Class<input name="class" value="${escapeHtml(period?.class || '')}" placeholder="e.g. Grade 9 A"></label>
       <label style="flex:1">Room<input name="room" value="${escapeHtml(period?.room || '')}" placeholder="e.g. Room 101"></label></div>
-      ${admin ? `<label>Teacher<select name="teacherId">${teacherOptions}</select></label>` : ''}
     `, async (form) => {
       const entry = {
         day: form.day.value, start: form.start.value, end: form.end.value,
         subject: form.subject.value.trim(), class: form.class.value.trim(),
         room: form.room.value.trim(),
-        teacherId: admin ? form.teacherId.value : state.uid,
+        teacherId: form.teacherId.value,
         createdAt: period?.createdAt || nowIso(),
       };
       const id = editing ? period.id : 'tt_' + Math.random().toString(36).slice(2, 10);
       await put(`timetable/${id}`, entry);
-      toast(editing ? 'Period updated.' : 'Period added.');
+      toast(editing ? 'Period updated.' : 'Period assigned.');
     });
   }
 
@@ -1221,6 +1289,7 @@
   $('taskFilter').onchange = renderTasks;
   $('btnNewTask').onclick = () => showNewTaskDialog();
   $('ttDay').onchange = renderTimetable;
+  $('ttStaffFilter').onchange = renderTimetable;
   $('ttMine').onchange = renderTimetable;
   $('btnAddPeriod').onclick = () => showPeriodDialog(null);
 

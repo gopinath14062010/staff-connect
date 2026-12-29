@@ -14,24 +14,39 @@ from .ui_style import make_button, make_card, make_label
 
 
 # ---------------------------------------------------------------------------
-# Timetable
+# Timetable (admin assigns periods to specific staff and edits times)
 # ---------------------------------------------------------------------------
 
+def staff_choices(db: dict) -> list[tuple[str, str]]:
+    """All active staff members, sorted by name, for timetable assignment."""
+    return sorted(
+        (sid, f"{u.get('name', sid)} — {ROLES.get(u.get('role', ''), 'Staff')}")
+        for sid, u in db.get("users", {}).items() if u.get("active", True) is not False
+    )
+
+
 class PeriodDialog(QDialog):
-    def __init__(self, db: dict, current_uid: str, is_admin: bool, period: dict | None = None, parent=None):
+    """Full period editor: assign to a staff member, day, start/end time, subject, class, room."""
+
+    def __init__(self, db: dict, current_uid: str, period: dict | None = None, parent=None):
         super().__init__(parent)
         self.db = db
         self.current_uid = current_uid
-        self.is_admin = is_admin
         self.period = period or {}
-        self.setWindowTitle("Edit period" if period else "Add timetable period")
-        self.setFixedWidth(440)
+        self.setWindowTitle("Edit period" if period else "Assign period to staff")
+        self.setFixedWidth(460)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 20)
         root.setSpacing(12)
 
         form = QFormLayout()
         form.setVerticalSpacing(9)
+        self.teacher = QComboBox()
+        for sid, label in staff_choices(db):
+            self.teacher.addItem(label, sid)
+        idx = self.teacher.findData(self.period.get("teacherId") or current_uid)
+        if idx >= 0:
+            self.teacher.setCurrentIndex(idx)
         self.day = QComboBox()
         self.day.addItems(DAYS)
         if self.period.get("day") in DAYS:
@@ -46,26 +61,13 @@ class PeriodDialog(QDialog):
         self.klass.setPlaceholderText("e.g. Grade 9 A")
         self.room = QLineEdit(self.period.get("room", ""))
         self.room.setPlaceholderText("e.g. Room 101")
+        form.addRow("Assign to staff", self.teacher)
         form.addRow("Day", self.day)
-        form.addRow("Start", self.start)
-        form.addRow("End", self.end)
+        form.addRow("Start time", self.start)
+        form.addRow("End time", self.end)
         form.addRow("Subject", self.subject)
         form.addRow("Class", self.klass)
         form.addRow("Room", self.room)
-
-        self.teacher = QComboBox()
-        choices = sorted(
-            (tid, u.get("name", tid)) for tid, u in db.get("users", {}).items()
-            if u.get("active", True) and u.get("role") in ("teacher", "admin", "coordinator")
-        )
-        for tid, name in choices:
-            self.teacher.addItem(name, tid)
-        target = self.period.get("teacherId", current_uid)
-        idx = self.teacher.findData(target)
-        if idx >= 0:
-            self.teacher.setCurrentIndex(idx)
-        if is_admin:
-            form.addRow("Teacher", self.teacher)
         root.addLayout(form)
 
         buttons = QDialogButtonBox(
@@ -76,11 +78,20 @@ class PeriodDialog(QDialog):
         root.addWidget(buttons)
 
     def _validate(self):
+        import re
         if not self.subject.text().strip():
             QMessageBox.warning(self, "Missing subject", "Enter a subject or period name.")
             return
-        if not self.start.text().strip() or not self.end.text().strip():
-            QMessageBox.warning(self, "Missing time", "Enter start and end times (e.g. 08:30).")
+        fmt = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+        start, end = self.start.text().strip(), self.end.text().strip()
+        if not fmt.fullmatch(start) or not fmt.fullmatch(end):
+            QMessageBox.warning(self, "Invalid time", "Enter start and end times as HH:MM (e.g. 08:30).")
+            return
+        if end <= start:
+            QMessageBox.warning(self, "Invalid time", "End time must be after start time.")
+            return
+        if not self.teacher.currentData():
+            QMessageBox.warning(self, "Missing staff", "Choose the staff member for this period.")
             return
         self.accept()
 
@@ -93,9 +104,101 @@ class PeriodDialog(QDialog):
             "subject": self.subject.text().strip(),
             "class": self.klass.text().strip(),
             "room": self.room.text().strip(),
-            "teacherId": self.teacher.currentData() if self.is_admin else self.current_uid,
+            "teacherId": self.teacher.currentData() or self.current_uid,
             "createdAt": self.period.get("createdAt") or now_iso(),
         }
+
+
+class TimeDialog(QDialog):
+    """Quick day & time editor for an existing period."""
+
+    def __init__(self, period: dict, parent=None):
+        super().__init__(parent)
+        self.period = period
+        self.setWindowTitle("Edit day & time")
+        self.setFixedWidth(380)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 20)
+        root.setSpacing(12)
+        root.addWidget(make_label(f"{period.get('subject', 'Period')} — {period.get('day', '')}", "headerSub"))
+        form = QFormLayout()
+        form.setVerticalSpacing(9)
+        self.day = QComboBox()
+        self.day.addItems(DAYS)
+        if period.get("day") in DAYS:
+            self.day.setCurrentText(period["day"])
+        self.start = QLineEdit(period.get("start", "08:30"))
+        self.end = QLineEdit(period.get("end", "09:15"))
+        form.addRow("Day", self.day)
+        form.addRow("Start time", self.start)
+        form.addRow("End time", self.end)
+        root.addLayout(form)
+        presets = QHBoxLayout()
+        presets.setSpacing(5)
+        for s, e in (("08:30", "09:15"), ("09:30", "10:15"), ("10:30", "11:15"),
+                     ("11:30", "12:15"), ("13:30", "14:15"), ("14:30", "15:15")):
+            btn = make_button(f"{s}–{e}")
+            btn.clicked.connect(lambda _=False, a=s, b=e: self._apply_preset(a, b))
+            presets.addWidget(btn)
+        presets.addStretch()
+        root.addLayout(presets)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._validate)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+    def _apply_preset(self, start: str, end: str):
+        self.start.setText(start)
+        self.end.setText(end)
+
+    def _validate(self):
+        import re
+        fmt = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+        start, end = self.start.text().strip(), self.end.text().strip()
+        if not fmt.fullmatch(start) or not fmt.fullmatch(end) or end <= start:
+            QMessageBox.warning(self, "Invalid time", "Enter valid HH:MM times with end after start.")
+            return
+        self.accept()
+
+    def build_period(self) -> dict:
+        return {**self.period, "day": self.day.currentText(),
+                "start": self.start.text().strip(), "end": self.end.text().strip()}
+
+
+class AssignDialog(QDialog):
+    """Quick staff reassignment for an existing period."""
+
+    def __init__(self, db: dict, period: dict, parent=None):
+        super().__init__(parent)
+        self.period = period
+        self.setWindowTitle("Assign period to staff")
+        self.setFixedWidth(400)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 20)
+        root.setSpacing(12)
+        root.addWidget(make_label(
+            f"{period.get('subject', 'Period')} · {period.get('day', '')} "
+            f"{period.get('start', '')}–{period.get('end', '')}", "headerSub"))
+        self.teacher = QComboBox()
+        for sid, label in staff_choices(db):
+            self.teacher.addItem(label, sid)
+        idx = self.teacher.findData(period.get("teacherId", ""))
+        if idx >= 0:
+            self.teacher.setCurrentIndex(idx)
+        form = QFormLayout()
+        form.addRow("Staff member", self.teacher)
+        root.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+    def build_period(self) -> dict:
+        return {**self.period, "teacherId": self.teacher.currentData() or ""}
 
 
 class TimetableWidget(QWidget):
@@ -118,18 +221,23 @@ class TimetableWidget(QWidget):
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
         title_box.addWidget(make_label("Timetable", "headerTitle"))
-        title_box.addWidget(make_label("Weekly class schedule — synced on every device", "headerSub"))
+        title_box.addWidget(make_label("Assigned by the school administrator — synced on every device", "headerSub"))
         top.addLayout(title_box, 1)
-        self.add_btn = make_button("+ Add period", accent="true")
+        self.add_btn = make_button("+ Assign period", accent="true")
         self.add_btn.clicked.connect(self._add_period)
         top.addWidget(self.add_btn)
+        self.staff_combo = QComboBox()
+        self.staff_combo.addItem("All staff", "")
+        self.staff_combo.currentIndexChanged.connect(self.render)
+        top.addWidget(self.staff_combo)
         self.day_combo = QComboBox()
         self.day_combo.addItem("All days", "")
         for day in DAYS:
             self.day_combo.addItem(day, day)
         self.day_combo.currentIndexChanged.connect(self.render)
         top.addWidget(self.day_combo)
-        self.mine_check = QCheckBox("My classes")
+        self.mine_check = QCheckBox("My timetable")
+        self.mine_check.setChecked(True)
         self.mine_check.stateChanged.connect(self.render)
         top.addWidget(self.mine_check)
         root.addLayout(top)
@@ -137,8 +245,9 @@ class TimetableWidget(QWidget):
         self.stats = QHBoxLayout()
         self.stats.setSpacing(8)
         self.periods_chip = make_label("Periods: 0", "pill")
+        self.staff_chip = make_label("Assigned staff: 0", "pill")
         self.days_chip = make_label("Days: 0", "pill")
-        for chip in (self.periods_chip, self.days_chip):
+        for chip in (self.periods_chip, self.staff_chip, self.days_chip):
             chip.setStyleSheet(
                 "background:#F1F5F9;color:#475569;border-radius:9px;padding:5px 10px;"
                 "font-size:11px;font-weight:600;"
@@ -161,7 +270,7 @@ class TimetableWidget(QWidget):
 
     @property
     def can_edit(self) -> bool:
-        return self.is_admin or self.role == "teacher"
+        return self.is_admin
 
     def set_context(self, db: dict, current_uid: str, is_admin: bool):
         self.db = db
@@ -169,22 +278,36 @@ class TimetableWidget(QWidget):
         self.is_admin = is_admin
         self.role = db.get("users", {}).get(current_uid, {}).get("role", "")
         self.add_btn.setVisible(self.can_edit)
-        self.mine_check.setVisible(not is_admin and self.can_edit)
-        if not self.mine_check.isVisible():
-            self.mine_check.setChecked(False)
+        self.staff_combo.setVisible(self.can_edit)
+        self.mine_check.setVisible(not self.can_edit)
+        if self.can_edit:
+            current = self.staff_combo.currentData()
+            self.staff_combo.blockSignals(True)
+            self.staff_combo.clear()
+            self.staff_combo.addItem("All staff", "")
+            for sid, label in staff_choices(db):
+                self.staff_combo.addItem(label, sid)
+            idx = self.staff_combo.findData(current)
+            if idx >= 0:
+                self.staff_combo.setCurrentIndex(idx)
+            self.staff_combo.blockSignals(False)
         self.render()
 
     def _visible(self) -> list[tuple[str, dict]]:
         day = self.day_combo.currentData() or ""
-        mine = self.mine_check.isVisible() and self.mine_check.isChecked()
+        mine = not self.can_edit and self.mine_check.isChecked()
+        staff = self.staff_combo.currentData() if self.can_edit else ""
         items = [(pid, p) for pid, p in self.db.get("timetable", {}).items()
-                 if (not day or p.get("day") == day) and (not mine or p.get("teacherId") == self.current_uid)]
+                 if (not day or p.get("day") == day)
+                 and (not mine or p.get("teacherId") == self.current_uid)
+                 and (not staff or p.get("teacherId") == staff)]
         return sorted(items, key=lambda kv: (DAYS.index(kv[1].get("day")) if kv[1].get("day") in DAYS else 99,
                                              kv[1].get("start", "")))
 
     def render(self):
         items = self._visible()
         self.periods_chip.setText(f"Periods: {len(items)}")
+        self.staff_chip.setText(f"Assigned staff: {len({p.get('teacherId') for _, p in items})}")
         self.days_chip.setText(f"Days: {len({p.get('day') for _, p in items})}")
         near_top = self.scroll.verticalScrollBar().value() <= 40
         while self.cards_lay.count() > 1:
@@ -219,30 +342,51 @@ class TimetableWidget(QWidget):
         time_chip.setStyleSheet("background:#FEF3C7;color:#92400E;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;")
         top.addWidget(time_chip)
         top.addWidget(make_label(period.get("subject", "Period"), "headerTitle"), 1)
+        staff_name = self.db.get("users", {}).get(period.get("teacherId", ""), {}).get("name", "Unassigned")
+        badge = make_label(staff_name, "pill")
+        badge.setStyleSheet("background:#EFF6FF;color:#1E40AF;border-radius:8px;padding:3px 9px;font-size:10px;font-weight:700;")
+        top.addWidget(badge)
         lay.addLayout(top)
-        teacher = self.db.get("users", {}).get(period.get("teacherId", ""), {}).get("name", "Unassigned")
-        meta = " • ".join(x for x in (period.get("class", ""), teacher, period.get("room", "")) if x)
-        lay.addWidget(make_label(meta, "headerSub", word_wrap=True))
-        if self.can_edit and (self.is_admin or period.get("teacherId") == self.current_uid):
+        lay.addWidget(make_label(f"Assigned to: {staff_name}", "headerSub", word_wrap=True))
+        if self.can_edit:
             actions = QHBoxLayout()
+            actions.setSpacing(7)
+            time_btn = make_button("Edit time")
+            time_btn.clicked.connect(lambda: self._edit_time(period))
+            reassign = make_button("Reassign")
+            reassign.clicked.connect(lambda: self._reassign(period))
             edit = make_button("Edit")
             edit.clicked.connect(lambda: self._edit_period(period))
             remove = make_button("Delete", danger="true")
             remove.clicked.connect(lambda: self._delete_period(pid))
-            actions.addWidget(edit)
-            actions.addWidget(remove)
+            for btn in (time_btn, reassign, edit, remove):
+                actions.addWidget(btn)
             actions.addStretch()
             lay.addLayout(actions)
         return card
 
     def _add_period(self):
-        dlg = PeriodDialog(self.db, self.current_uid, self.is_admin, parent=self)
+        if not self.can_edit:
+            return
+        dlg = PeriodDialog(self.db, self.current_uid, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._save(dlg.build_period())
+
+    def _edit_time(self, period: dict):
+        dlg = TimeDialog(period, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._save(dlg.build_period())
+
+    def _reassign(self, period: dict):
+        dlg = AssignDialog(self.db, period, self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         self._save(dlg.build_period())
 
     def _edit_period(self, period: dict):
-        dlg = PeriodDialog(self.db, self.current_uid, self.is_admin, period, self)
+        dlg = PeriodDialog(self.db, self.current_uid, period, self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         self._save(dlg.build_period())

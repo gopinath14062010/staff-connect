@@ -1252,6 +1252,7 @@ class MainWindow(QMainWindow):
         self.poller.poke()
 
     def _switch_view(self, name: str):
+        changed = getattr(self, "view", None) != name
         self.view = name
         self.views.setCurrentIndex({"chat": 0, "dispatch": 1, "timetable": 2, "staff": 3}.get(name, 0))
         for key, btn in (("chat", self.nav_chat), ("dispatch", self.nav_dispatch),
@@ -1265,6 +1266,31 @@ class MainWindow(QMainWindow):
             self.timetable_view.set_context(self.db, self.current_uid, self.is_admin)
         elif name == "staff":
             self.staff_view.set_context(self.db, self.current_uid, self.is_admin)
+        if changed and not os.environ.get("QT_REDUCE_MOTION"):
+            self._fade_view()
+
+    def _fade_view(self):
+        """Subtle macOS-like cross-fade when switching tabs."""
+        from PyQt6.QtCore import QEasingCurve, QPropertyAnimation
+        from PyQt6.QtWidgets import QGraphicsOpacityEffect
+        anim = getattr(self, "_view_anim", None)
+        if anim is not None and anim.state() == QPropertyAnimation.State.Running:
+            anim.stop()
+            self._clear_view_effect()
+        effect = QGraphicsOpacityEffect(self.views)
+        self.views.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(180)
+        anim.setStartValue(0.82)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        anim.finished.connect(self._clear_view_effect)
+        self._view_effect, self._view_anim = effect, anim
+        anim.start()
+
+    def _clear_view_effect(self):
+        self.views.setGraphicsEffect(None)
+        self._view_effect = None
 
     def _setup_poller(self):
         self.poller = Poller(self.backend)

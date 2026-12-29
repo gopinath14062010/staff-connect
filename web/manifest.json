@@ -8,6 +8,6 @@
   "theme_color": "#0B1B33",
   "orientation": "any",
   "icons": [
-    { "src": "crest.svg?v=8", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "crest.svg?v=9", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]
 }

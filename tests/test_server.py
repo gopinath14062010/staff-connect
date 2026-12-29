@@ -206,11 +206,11 @@ class HostedServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/login", json={
             "profile": "front_desk", "username": "seniorclerk", "password": "clerk123"}).status_code, 401)
 
-    def test_timetable_admin_and_teacher_permissions(self):
+    def test_timetable_admin_assigns_staff_and_edits_time(self):
         state = self.client.get("/api/state", headers=self.auth_for()).json()
         self.assertGreaterEqual(len(state["timetable"]), 5)
 
-        # Non-teaching staff cannot see or change the timetable.
+        # All staff see the timetable, but only the admin can manage it.
         gate = self.client.post("/api/login", json={
             "profile": "security", "username": "security", "password": "security123"}).json()
         gate_auth = {"Authorization": "Bearer " + gate["token"]}
@@ -223,29 +223,35 @@ class HostedServerTests(unittest.TestCase):
         teacher = self.client.post("/api/login", json={
             "profile": "teacher", "username": "teacher1", "password": "teacher123"}).json()
         teach_auth = {"Authorization": "Bearer " + teacher["token"]}
-        mine = self.client.post("/api/action", json={
+        self.assertEqual(self.client.post("/api/action", json={
             "op": "put", "path": "timetable/tt_own",
             "value": {"day": "Monday", "start": "11:15", "end": "12:00",
                       "subject": "Algebra", "class": "Grade 7 A", "teacherId": "usr_math"}},
-            headers=teach_auth)
-        self.assertEqual(mine.status_code, 200, mine.text)
-        self.assertEqual(mine.json()["db"]["timetable"]["tt_own"]["teacherId"], "usr_math")
-
-        # A teacher cannot create or delete another teacher's period.
-        other = self.client.post("/api/action", json={
-            "op": "put", "path": "timetable/tt_other",
-            "value": {"day": "Monday", "start": "11:15", "end": "12:00",
-                      "subject": "Science", "teacherId": "usr_sci"}}, headers=teach_auth)
-        self.assertEqual(other.status_code, 403)
+            headers=teach_auth).status_code, 403)
         self.assertEqual(self.client.post("/api/action", json={
-            "op": "del", "path": "timetable/tt_other"}, headers=teach_auth).status_code, 403)
+            "op": "del", "path": "timetable/tt_own"}, headers=teach_auth).status_code, 403)
 
-        # Admin can add, edit and remove any period.
+        # Admin assigns a period to a specific staff member and edits day & time.
         admin_add = self.act("put", "timetable/tt_own", value={
             "day": "Tuesday", "start": "11:15", "end": "12:00",
             "subject": "Geometry", "teacherId": "usr_math"})
-        self.assertEqual(admin_add.status_code, 200)
-        self.assertEqual(admin_add.json()["db"]["timetable"]["tt_own"]["day"], "Tuesday")
+        self.assertEqual(admin_add.status_code, 200, admin_add.text)
+        self.assertEqual(admin_add.json()["db"]["timetable"]["tt_own"]["teacherId"], "usr_math")
+        time_edit = self.act("put", "timetable/tt_own", value={
+            "day": "Thursday", "start": "13:30", "end": "14:15",
+            "subject": "Geometry", "teacherId": "usr_sci"})
+        self.assertEqual(time_edit.status_code, 200, time_edit.text)
+        row = time_edit.json()["db"]["timetable"]["tt_own"]
+        self.assertEqual((row["day"], row["start"], row["end"], row["teacherId"]),
+                         ("Thursday", "13:30", "14:15", "usr_sci"))
+
+        # Invalid times and unknown staff are rejected.
+        self.assertEqual(self.act("put", "timetable/tt_own", value={
+            "day": "Monday", "start": "12:00", "end": "11:00",
+            "subject": "Geometry", "teacherId": "usr_sci"}).status_code, 400)
+        self.assertEqual(self.act("put", "timetable/tt_own", value={
+            "day": "Monday", "start": "08:30", "end": "09:15",
+            "subject": "Geometry", "teacherId": "usr_missing"}).status_code, 404)
         self.assertEqual(self.act("del", "timetable/tt_own").status_code, 200)
 
 

@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#0B1B33">
   <meta name="description" content="School staff communication, task dispatch, timetable and staff directory">
   <title>School Staff Connect</title>
-  <link rel="icon" type="image/svg+xml" href="crest.svg?v=8">
+  <link rel="icon" type="image/svg+xml" href="crest.svg?v=9">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="styles.css?v=9">
 </head>
 <body>
   <div id="updateBanner" class="update-banner hidden">
@@ -18,7 +18,7 @@
   <!-- Login screen (Firebase mode) -->
   <section id="loginScreen" class="login-screen hidden">
     <div class="login-card">
-      <div class="brand-mark"><img src="crest.svg?v=8" alt="School crest"></div>
+      <div class="brand-mark"><img src="crest.svg?v=9" alt="School crest"></div>
       <h1>Staff Connect</h1>
       <p id="loginSubtitle">Sign in with your school staff account</p>
       <div class="tabs">
@@ -45,7 +45,7 @@
   <section id="profileScreen" class="profile-screen hidden">
     <div class="profile-wrap">
       <div class="profile-head">
-        <div class="brand-mark"><img src="crest.svg?v=8" alt="School crest"></div>
+        <div class="brand-mark"><img src="crest.svg?v=9" alt="School crest"></div>
         <div>
           <h1 id="profileSchool">Staff Connect</h1>
           <p id="profileTagline">Choose your staff profile to sign in</p>
@@ -74,7 +74,7 @@
     <aside id="sidebar" class="sidebar">
       <div class="side-head">
         <div class="side-brand">
-          <span class="side-crest"><img src="crest.svg?v=8" alt=""></span>
+          <span class="side-crest"><img src="crest.svg?v=9" alt=""></span>
           <div>
             <div id="schoolName" class="brand-title">School Staff</div>
             <div class="brand-sub">Staff Workspace</div>
@@ -120,7 +120,7 @@
       <header class="header">
         <button id="openDrawer" class="icon-btn mobile-only" type="button" aria-label="Open menu">&#9776;</button>
         <div class="header-brand desktop-only">
-          <img src="crest.svg?v=8" alt="">
+          <img src="crest.svg?v=9" alt="">
           <div>
             <div id="headerSchool" class="header-school">School Staff</div>
             <div class="header-kicker">Staff Workspace</div>
@@ -170,7 +170,7 @@
         <div id="taskList" class="task-list"></div>
       </section>
 
-      <!-- Timetable view (admin + teachers) -->
+      <!-- Timetable view (admin assigns periods to specific staff; staff view read-only) -->
       <section id="timetableView" class="view hidden">
         <div class="tasks-toolbar">
           <div id="ttStats" class="stats"></div>
@@ -180,8 +180,11 @@
               <option>Monday</option><option>Tuesday</option><option>Wednesday</option>
               <option>Thursday</option><option>Friday</option><option>Saturday</option>
             </select>
-            <label class="tt-check hidden"><input id="ttMine" type="checkbox" checked> My classes</label>
-            <button id="btnAddPeriod" class="btn primary small hidden" type="button">+ Add period</button>
+            <label id="ttStaffWrap" class="tt-check hidden">Staff
+              <select id="ttStaffFilter"><option value="all">All staff</option></select>
+            </label>
+            <label class="tt-check hidden"><input id="ttMine" type="checkbox" checked> My timetable</label>
+            <button id="btnAddPeriod" class="btn primary small hidden" type="button">+ Assign period</button>
           </div>
         </div>
         <div id="timetableList" class="task-list"></div>
@@ -207,7 +210,7 @@
   <div id="modalRoot" class="modal-root hidden"></div>
   <div id="toast" class="toast hidden"></div>
 
-  <script src="config.js?v=8"></script>
-  <script src="app.js?v=8"></script>
+  <script src="config.js?v=9"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>
