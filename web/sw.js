@@ -1,7 +1,7 @@
-const CACHE = 'staff-connect-v7';
+const CACHE = 'staff-connect-v8';
 const FILES = [
-  './', './index.html', './styles.css?v=7', './config.js?v=7',
-  './app.js?v=7', './manifest.json', './crest.svg?v=7',
+  './', './index.html', './styles.css?v=8', './config.js?v=8',
+  './app.js?v=8', './manifest.json', './crest.svg?v=8',
 ];
 
 self.addEventListener('install', (event) => {

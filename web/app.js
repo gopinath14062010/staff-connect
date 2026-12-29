@@ -462,7 +462,10 @@
     $('btnAnnounce').classList.toggle('hidden', !isAdmin());
     const me = db.users?.[state.uid] || {};
     $('userName').textContent = me.name || 'Staff';
-    $('userAvatar').textContent = (me.name || 'SC').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || 'SC';
+    const cleanName = (me.name || '').replace(/\(.*?\)/g, '').trim();
+    const initials = cleanName && cleanName.toLowerCase() !== 'you'
+      ? cleanName.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() : 'SC';
+    $('userAvatar').textContent = initials || 'SC';
     $('userRole').textContent = `${isAdmin() ? 'Admin • ' : ''}${ROLES[me.role] || 'Staff'} • ${deptName(me.department)}`;
     const tasks = db.tasks || {};
     const openCount = Object.values(tasks).filter((t) => t.status !== 'done').length;
