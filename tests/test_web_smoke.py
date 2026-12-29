@@ -104,6 +104,51 @@ class WebSmokeTest(unittest.TestCase):
             self.assertEqual(errors, [], f"Browser JS errors: {errors}")
             browser.close()
 
+    def test_admin_staff_management_tab(self):
+        exe = next(p for p in BROWSER_CANDIDATES if os.path.exists(p))
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=exe, headless=True)
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(WEB_URL)
+            page.evaluate("localStorage.clear()")
+            page.reload()
+            page.wait_for_selector("#appShell:not(.hidden)")
+
+            page.click("#openDrawer")
+            self.assertTrue(page.locator("#sideStaff").is_visible())
+            page.click("#sideStaff")
+            page.wait_for_selector("#staffView:not(.hidden)")
+            self.assertGreaterEqual(page.locator("#staffList .staff-card").count(), 10)
+
+            # Add a staff member from the tab.
+            page.click("#btnAddStaff")
+            page.fill("#modalRoot form input[name=fullName]", "Anita Sharma")
+            page.select_option("#modalRoot form select[name=role]", "non_teaching")
+            page.click("#modalRoot form button[type=submit]")
+            card = page.locator("#staffList .staff-card", has_text="Anita Sharma")
+            card.wait_for()
+            self.assertIn("Non-Teaching Staff", card.inner_text())
+
+            # Search filter and edit.
+            page.fill("#staffSearch", "Anita")
+            self.assertEqual(page.locator("#staffList .staff-card").count(), 1)
+            card.get_by_role("button", name="Edit").click()
+            page.fill("#modalRoot form input[name=fullName]", "Anita Verma")
+            page.click("#modalRoot form button[type=submit]")
+            page.wait_for_selector("#staffList .staff-card:has-text('Anita Verma')")
+
+            # Non-admin staff cannot see the tab.
+            page.fill("#staffSearch", "")
+            page.click("#openDrawer")
+            page.click("#btnMenu")
+            page.get_by_role("button", name="Act as: Ravi (Peon)").click()
+            page.wait_for_selector("#sideStaff", state="hidden")
+            self.assertFalse(page.locator("#sideStaff").is_visible())
+            self.assertEqual(errors, [], f"Browser JS errors: {errors}")
+            browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

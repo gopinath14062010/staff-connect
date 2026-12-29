@@ -224,6 +224,9 @@
       else if (parts[0] === 'dms') { db.dms[parts[1]] = value; }
       else if (parts[0] === 'tasks') { db.tasks[parts[1]] = Object.assign(db.tasks[parts[1]] || {}, value); }
       else if (parts[0] === 'timetable') { db.timetable[parts[1]] = Object.assign(db.timetable[parts[1]] || {}, value); }
+      else if (parts[0] === 'credentials') {
+        if (db.users[parts[1]]) db.users[parts[1]].username = value.username;
+      }
       localStore.write(db);
       return value;
     },
@@ -469,6 +472,12 @@
     $('btnAddPeriod').classList.toggle('hidden', !canTimetable);
     $('ttMine').closest('label').classList.toggle('hidden', isAdmin() || !canTimetable);
     if (!canTimetable && state.view === 'timetable') state.view = 'chat';
+    const canStaff = isAdmin();
+    $('viewStaff').classList.toggle('hidden', !canStaff);
+    $('sideStaff').classList.toggle('hidden', !canStaff);
+    $('btnAddStaff').classList.toggle('hidden', !canStaff);
+    $('sideStaffCount').textContent = Object.keys(db.users || {}).length;
+    if (!canStaff && state.view === 'staff') state.view = 'chat';
 
     if (!state.selected || !selectionValid()) {
       const first = visibleChannels()[0];
@@ -478,6 +487,7 @@
     renderChat();
     renderTasks();
     renderTimetable();
+    renderStaffView();
   }
 
   const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -487,13 +497,17 @@
     $('chatView').classList.toggle('hidden', view !== 'chat');
     $('tasksView').classList.toggle('hidden', view !== 'tasks');
     $('timetableView').classList.toggle('hidden', view !== 'timetable');
+    $('staffView').classList.toggle('hidden', view !== 'staff');
     $('viewChat').classList.toggle('active', view === 'chat');
     $('viewTasks').classList.toggle('active', view === 'tasks');
     $('viewTimetable').classList.toggle('active', view === 'timetable');
+    $('viewStaff').classList.toggle('active', view === 'staff');
     $('sideChat').classList.toggle('active', view === 'chat');
     $('sideTasks').classList.toggle('active', view === 'tasks');
     $('sideTimetable').classList.toggle('active', view === 'timetable');
+    $('sideStaff').classList.toggle('active', view === 'staff');
     if (view === 'timetable') renderTimetable();
+    if (view === 'staff') renderStaffView();
   }
 
   function renderTimetable() {
@@ -575,6 +589,135 @@
       const id = editing ? period.id : 'tt_' + Math.random().toString(36).slice(2, 10);
       await put(`timetable/${id}`, entry);
       toast(editing ? 'Period updated.' : 'Period added.');
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Staff management (admin only)
+  // ------------------------------------------------------------------
+  function renderStaffView() {
+    const db = state.db;
+    const users = Object.entries(db.users || {});
+    const active = users.filter(([, u]) => u.active !== false).length;
+    const admins = users.filter(([id, u]) => db.adminUids?.[id] || u.role === 'admin').length;
+    $('staffStats').innerHTML = `<span class="stat">Total staff: ${users.length}</span>`
+      + `<span class="stat">Active: ${active}</span>`
+      + `<span class="stat">Admins: ${admins}</span>`
+      + `<span class="stat">Departments: ${Object.keys(db.departments || {}).length}</span>`;
+
+    const deptSel = $('staffDeptFilter');
+    const roleSel = $('staffRoleFilter');
+    const deptVal = deptSel.value || '';
+    const roleVal = roleSel.value || '';
+    deptSel.innerHTML = '<option value="">All departments</option>' + Object.entries(db.departments || {})
+      .map(([id, d]) => `<option value="${escapeHtml(id)}">${escapeHtml(d.name || id)}</option>`).join('');
+    roleSel.innerHTML = '<option value="">All roles</option>' + Object.entries(ROLES)
+      .map(([id, label]) => `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`).join('');
+    deptSel.value = deptVal;
+    roleSel.value = roleVal;
+
+    const q = ($('staffSearch').value || '').trim().toLowerCase();
+    let items = users.filter(([id, u]) => {
+      if (deptVal && u.department !== deptVal) return false;
+      if (roleVal && u.role !== roleVal) return false;
+      if (q && !`${u.name || ''} ${u.username || ''} ${u.email || ''} ${id}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    items.sort((a, b) => String(a[1].name || a[0]).localeCompare(String(b[1].name || b[0])));
+
+    const list = $('staffList');
+    list.innerHTML = '';
+    if (!items.length) {
+      list.innerHTML = '<p class="empty-chat">No staff match this filter.</p>';
+      return;
+    }
+    items.forEach(([id, u]) => {
+      const admin = Boolean(db.adminUids?.[id]);
+      const card = document.createElement('div');
+      card.className = 'staff-card' + (u.active === false ? ' disabled' : '');
+      const chips = `<span class="staff-chip">${escapeHtml(ROLES[u.role] || 'Staff')}</span>`
+        + (admin ? '<span class="staff-chip admin">Admin</span>' : '')
+        + (u.active === false ? '<span class="staff-chip off">Disabled</span>' : '');
+      card.innerHTML = `<div class="staff-top"><span class="staff-name">${escapeHtml(u.name || id)}</span>${chips}</div>`
+        + `<div class="staff-meta">${escapeHtml(deptName(u.department))}${u.username ? ' • login: ' + escapeHtml(u.username) : ''}${u.email ? ' • ' + escapeHtml(u.email) : ''}</div>`;
+      const acts = document.createElement('div');
+      acts.className = 'staff-actions';
+      const button = (label, cls, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn small ' + cls; b.textContent = label; b.onclick = fn;
+        acts.appendChild(b);
+      };
+      const run = (fn) => () => { try { fn().catch(showErr); } catch (e) { showErr(e); } };
+      button('Edit', '', () => showStaffDialog(u, id));
+      button(admin ? 'Revoke admin' : 'Grant admin', '', run(async () => {
+        if (admin) await del(`adminUids/${id}`);
+        else await put(`adminUids/${id}`, true);
+        toast(admin ? 'Admin access revoked.' : 'Admin access granted.');
+      }));
+      button(u.active === false ? 'Enable' : 'Disable', '', run(() =>
+        patch(`users/${id}`, { active: u.active === false })));
+      button('Remove', 'danger', run(async () => {
+        if (!confirm(`Remove ${u.name || id} from the staff list?`)) return;
+        await del(`users/${id}`);
+        toast('Staff member removed.');
+      }));
+      card.appendChild(acts);
+      list.appendChild(card);
+    });
+  }
+
+  function showStaffDialog(existing, id) {
+    const db = state.db;
+    const editing = Boolean(existing);
+    const hosted = state.mode === 'hosted';
+    const roleKeys = Object.keys(ROLES);
+    const deptOptions = '<option value="">Unassigned</option>' + Object.entries(db.departments || {})
+      .map(([did, d]) => `<option value="${escapeHtml(did)}" ${existing?.department === did ? 'selected' : ''}>${escapeHtml(d.name || did)}</option>`).join('');
+    const roleOptions = roleKeys.map((r) =>
+      `<option value="${escapeHtml(r)}" ${(existing?.role || 'teacher') === r ? 'selected' : ''}>${escapeHtml(ROLES[r])}</option>`).join('');
+    openFormModal(editing ? `Edit ${existing.name || id}` : 'Add staff member', `
+      <label>Full name<input name="fullName" value="${escapeHtml(existing?.name || '')}" required placeholder="e.g. Anita Sharma"></label>
+      <div class="row"><label style="flex:1">Department<select name="department">${deptOptions}</select></label>
+      <label style="flex:1">Job role<select name="role">${roleOptions}</select></label></div>
+      ${hosted ? `<label>Login username<input name="username" value="${escapeHtml(existing?.username || '')}" required placeholder="Used on the sign-in screen"></label>
+      <label>${editing ? 'New password (leave blank to keep current)' : 'Login password'}<input name="password" type="password" autocomplete="new-password" ${editing ? '' : 'required'} placeholder="At least 4 characters"></label>` : ''}
+      <label class="tt-check"><input name="active" type="checkbox" ${existing?.active !== false ? 'checked' : ''}> Active staff member</label>
+    `, async (form) => {
+      const details = {
+        name: form.fullName.value.trim(),
+        department: form.department.value,
+        role: form.role.value,
+        active: form.active.checked,
+      };
+      if (editing) {
+        await patch(`users/${id}`, details);
+        if (hosted) {
+          const username = form.username.value.trim();
+          const password = form.password.value;
+          if (username !== (existing.username || '') || password) {
+            await put(`credentials/${id}`, { username, ...(password ? { password } : {}) });
+          }
+        }
+        toast('Staff details updated.');
+      } else {
+        let newId;
+        if (hosted) {
+          const username = form.username.value.trim().toLowerCase();
+          newId = 'usr_' + slug(username);
+          if (db.users?.[newId]) throw new Error('A staff member with that login username already exists');
+          await put(`users/${newId}`, { ...details, createdAt: nowIso(),
+            username, password: form.password.value });
+        } else if (state.mode === 'firebase') {
+          newId = prompt('Firebase Auth UID (Firebase Console > Authentication > Users):');
+          if (!newId || !newId.trim()) throw new Error('A Firebase Auth UID is required');
+          newId = newId.trim();
+          await put(`users/${newId}`, { ...details, email: '', createdAt: nowIso() });
+        } else {
+          newId = 'usr_' + slug(details.name) + '_' + uid('s').slice(-4);
+          await put(`users/${newId}`, { ...details, email: '', createdAt: nowIso() });
+        }
+        toast('Staff member added.');
+      }
     });
   }
 
@@ -1058,9 +1201,15 @@
   $('viewChat').onclick = () => switchView('chat');
   $('viewTasks').onclick = () => switchView('tasks');
   $('viewTimetable').onclick = () => switchView('timetable');
+  $('viewStaff').onclick = () => switchView('staff');
   $('sideChat').onclick = () => { switchView('chat'); closeDrawer(); };
   $('sideTasks').onclick = () => { switchView('tasks'); closeDrawer(); };
   $('sideTimetable').onclick = () => { switchView('timetable'); closeDrawer(); };
+  $('sideStaff').onclick = () => { switchView('staff'); closeDrawer(); };
+  $('staffSearch').oninput = renderStaffView;
+  $('staffDeptFilter').onchange = renderStaffView;
+  $('staffRoleFilter').onchange = renderStaffView;
+  $('btnAddStaff').onclick = () => showStaffDialog(null);
   $('taskFilter').onchange = renderTasks;
   $('btnNewTask').onclick = () => showNewTaskDialog();
   $('ttDay').onchange = renderTimetable;
@@ -1220,44 +1369,10 @@
 
     if (tab === 'Staff') {
       const roleKeys = Object.keys(ROLES);
-      wrap('Staff members', [['Add', 'primary', () => {
-        const name = prompt('Staff member full name:');
-        if (!name || !name.trim()) return;
-        const deptIds = Object.keys(db.departments || {});
-        const dept = deptIds.length ? prompt('Department number:\n0. Unassigned\n' + deptIds.map((d, i) => `${i + 1}. ${db.departments[d].name}`).join('\n'), '0') : '0';
-        const idx = parseInt(dept, 10) - 1;
-        const roleChoice = prompt('Job role:\n' + roleKeys.map((r, i) => `${i + 1}. ${ROLES[r]}`).join('\n'), '4');
-        const jobRole = roleKeys[parseInt(roleChoice, 10) - 1] || 'teacher';
-        let userId;
-        let login = {};
-        if (state.mode === 'demo') userId = uid('usr');
-        else if (state.mode === 'hosted') {
-          const username = prompt('Login username (used on the sign-in screen):');
-          if (!username || !username.trim()) return;
-          const password = prompt('Login password (at least 4 characters):');
-          if (!password || password.length < 4) return;
-          userId = 'usr_' + slug(username);
-          login = { username: username.trim(), password };
-        } else {
-          userId = prompt('Firebase Auth UID (Firebase Console > Authentication > Users):');
-          if (!userId || !userId.trim()) return;
-          userId = userId.trim();
-        }
-        run(() => put(`users/${userId}`, {
-          name: name.trim(), email: '', department: deptIds[idx] || '',
-          role: jobRole, active: true, createdAt: nowIso(), ...login,
-        }))();
-      }]], () => {
+      wrap('Staff members', [['Add', 'primary', () => showStaffDialog(null)]], () => {
         Object.entries(db.users || {}).forEach(([id, u]) => {
           addCard(u.name || id, `${deptName(u.department)} • ${ROLES[u.role] || 'Staff'}${u.username ? ' • login: ' + u.username : ''} • ${db.adminUids?.[id] ? 'Admin' : 'User'} • ${u.active === false ? 'Disabled' : 'Active'}`, [
-            ...(state.mode === 'hosted' ? [['Set login', '', run(async () => {
-              const username = prompt(`Login username for ${u.name || id}:`, u.username || '');
-              if (!username || !username.trim()) return;
-              const password = prompt(`New password for ${u.name || id} (at least 4 characters):`);
-              if (!password || password.length < 4) return;
-              await put(`credentials/${id}`, { username: username.trim(), password });
-              toast('Login updated.');
-            })]] : []),
+            ['Edit', '', () => showStaffDialog(u, id)],
             ['Dept', '', run(async () => {
               const ids = Object.keys(db.departments || {});
               const choice = prompt('Assign department:\n0. Unassigned\n' + ids.map((d, i) => `${i + 1}. ${db.departments[d].name}`).join('\n'), '0');

@@ -78,6 +78,7 @@
       <button id="sideChat" class="side-action side-nav active" type="button">&#128172;  Messages</button>
       <button id="sideTasks" class="side-action side-nav" type="button">&#9989;  Dispatch Board <span id="sideTaskCount" class="side-count">0</span></button>
       <button id="sideTimetable" class="side-action side-nav hidden" type="button">&#128197;  Timetable</button>
+      <button id="sideStaff" class="side-action side-nav hidden" type="button">&#128101;  Manage Staff <span id="sideStaffCount" class="side-count">0</span></button>
 
       <div class="side-section">
         <span>CHANNELS</span>
@@ -112,6 +113,7 @@
           <button id="viewChat" class="vbtn active" type="button">Chat</button>
           <button id="viewTasks" class="vbtn" type="button">Tasks <span id="taskCount" class="badge">0</span></button>
           <button id="viewTimetable" class="vbtn hidden" type="button">Timetable</button>
+          <button id="viewStaff" class="vbtn hidden" type="button">Staff</button>
         </div>
         <div class="header-text">
           <div id="headerTitle" class="header-title">Select a channel</div>
@@ -166,6 +168,20 @@
           </div>
         </div>
         <div id="timetableList" class="task-list"></div>
+      </section>
+
+      <!-- Staff management view (admin only) -->
+      <section id="staffView" class="view hidden">
+        <div class="tasks-toolbar">
+          <div id="staffStats" class="stats"></div>
+          <div class="row">
+            <input id="staffSearch" type="search" placeholder="Search name or username…">
+            <select id="staffDeptFilter"><option value="">All departments</option></select>
+            <select id="staffRoleFilter"><option value="">All roles</option></select>
+            <button id="btnAddStaff" class="btn primary small hidden" type="button">+ Add staff</button>
+          </div>
+        </div>
+        <div id="staffList" class="task-list"></div>
       </section>
     </main>
   </div>

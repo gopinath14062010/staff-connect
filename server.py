@@ -85,12 +85,17 @@ def set_credentials(db: dict, uid_: str, username: str, password: str) -> None:
         raise HTTPException(status_code=400, detail="Username must be at least 2 characters")
     if name == "admin":
         raise HTTPException(status_code=400, detail="'admin' is reserved for the admin code login")
-    if len(pwd) < 4:
-        raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
+    if pwd:
+        if len(pwd) < 4:
+            raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
+    elif uid_ not in db.get("credentials", {}):
+        raise HTTPException(status_code=400, detail="Password is required")
     for other_uid, cred in db.get("credentials", {}).items():
         if other_uid != uid_ and cred.get("username") == name:
             raise HTTPException(status_code=409, detail="That username is already assigned to another staff member")
-    db.setdefault("credentials", {})[uid_] = {"username": name, **hash_code(pwd)}
+    existing = db.setdefault("credentials", {}).get(uid_, {})
+    db["credentials"][uid_] = {"username": name, **(hash_code(pwd) if pwd else
+                                               {"salt": existing["salt"], "hash": existing["hash"]})}
     if uid_ in db.get("users", {}):
         db["users"][uid_]["username"] = name
 

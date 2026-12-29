@@ -170,6 +170,20 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-w
 .tt-meta { font-size: 11px; color: var(--muted); }
 .tt-actions { display: flex; gap: 6px; margin-top: 2px; }
 .tt-actions .btn { padding: 5px 10px; font-size: 11px; }
+
+/* Staff management */
+.staff-card { background: #FFF; border: 1px solid var(--line); border-radius: 12px; padding: 12px 15px; display: flex; flex-direction: column; gap: 7px; }
+.staff-card.disabled { opacity: .62; }
+.staff-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.staff-name { font-size: 14px; font-weight: 700; }
+.staff-chip { font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 9px; background: #EEF2FF; color: #4338CA; }
+.staff-chip.admin { background: #FEF3C7; color: #B45309; }
+.staff-chip.off { background: #F1F5F9; color: #64748B; }
+.staff-meta { font-size: 11px; color: var(--muted); }
+.staff-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.staff-actions .btn { padding: 5px 10px; font-size: 11px; }
+#staffView .tasks-toolbar .row { flex-wrap: wrap; }
+#staffView .tasks-toolbar input[type=search] { min-width: 160px; flex: 2; }
 .modal-body .form-fields { display: flex; flex-direction: column; gap: 11px; }
 .modal-body textarea { min-height: 70px; resize: vertical; }
 @media (max-width: 760px) {

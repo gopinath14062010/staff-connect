@@ -168,6 +168,44 @@ class HostedServerTests(unittest.TestCase):
             "profile": "non_teaching", "username": "teacher1", "password": "teacher123"})
         self.assertEqual(teacher.status_code, 403)
 
+    def test_admin_manages_all_staff(self):
+        # Non-admin cannot add staff.
+        gate = self.client.post("/api/login", json={
+            "profile": "security", "username": "security", "password": "security123"}).json()
+        gate_auth = {"Authorization": "Bearer " + gate["token"]}
+        self.assertEqual(self.client.post("/api/action", json={
+            "op": "put", "path": "users/usr_new",
+            "value": {"name": "New Clerk", "role": "non_teaching"}}, headers=gate_auth).status_code, 403)
+
+        added = self.act("put", "users/usr_new", value={
+            "name": "New Clerk", "department": "dept_office", "role": "non_teaching",
+            "active": True, "username": "newclerk", "password": "clerk123"})
+        self.assertEqual(added.status_code, 200, added.text)
+        self.assertEqual(added.json()["db"]["users"]["usr_new"]["username"], "newclerk")
+        self.assertNotIn("credentials", added.json()["db"])
+
+        login = self.client.post("/api/login", json={
+            "profile": "non_teaching", "username": "newclerk", "password": "clerk123"})
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(login.json()["uid"], "usr_new")
+
+        # Edit name/role and rename login without changing the password.
+        self.assertEqual(self.act("patch", "users/usr_new", value={
+            "name": "Senior Clerk", "role": "front_desk"}).status_code, 200)
+        renamed = self.act("put", "credentials/usr_new", value={"username": "seniorclerk"})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.assertEqual(self.client.post("/api/login", json={
+            "profile": "front_desk", "username": "newclerk", "password": "clerk123"}).status_code, 401)
+        self.assertEqual(self.client.post("/api/login", json={
+            "profile": "front_desk", "username": "seniorclerk", "password": "clerk123"}).status_code, 200)
+
+        # Grant/revoke admin and remove staff.
+        self.assertEqual(self.act("put", "adminUids/usr_new", value=True).status_code, 200)
+        self.assertNotIn("usr_new", self.act("del", "adminUids/usr_new").json()["db"]["adminUids"] or {})
+        self.assertEqual(self.act("del", "users/usr_new").status_code, 200)
+        self.assertEqual(self.client.post("/api/login", json={
+            "profile": "front_desk", "username": "seniorclerk", "password": "clerk123"}).status_code, 401)
+
     def test_timetable_admin_and_teacher_permissions(self):
         state = self.client.get("/api/state", headers=self.auth_for()).json()
         self.assertGreaterEqual(len(state["timetable"]), 5)
