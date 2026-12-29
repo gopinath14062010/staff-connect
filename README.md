@@ -46,7 +46,7 @@ Starter non-teaching login: `support`/`support123` (also accepts any non-teacher
 
 **Admin Staff tab + Timetable tab:**
 - **Staff** (admin only): top tab bar on PC and phone, plus **👥 Manage Staff** in the ☰ menu. Search, filter by department/role, add or edit staff (name, department, role, login username/password, active), grant/revoke admin, disable or remove.
-- **Timetable** (visible to every profile on PC and phone): only the **admin** assigns periods to specific staff, edits day/start/end times (plus **Edit time**, **Reassign**, **Edit**, **Delete** on each card) and filters by staff/day. All other profiles see their schedule read-only (teachers can filter to **My timetable**).
+- **Timetable grid** (visible to every profile on PC and phone): **rows are classes, columns are timings**. Only the **admin** defines class rows (**+ Add class**) and time columns (**+ Add time**), and fills cells (**+ Assign period** or click any cell) to set subject, assigned staff and room; clicking a row/column header renames, edits times or deletes it. All staff see the full grid read-only with their own periods highlighted (plus a **My classes only** toggle).
 - **Windows desktop app:** defaults to **Hosted (live, all devices)** with the same profile-card sign-in and the same **Messages | Dispatch Board | Timetable | Manage Staff** tabs. Choose **Demo / offline** or **Firebase** any time from **Settings & backend**.
 
 Share the live URL with staff. On Android Chrome: **⋮ → Add to Home screen**.

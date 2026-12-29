@@ -112,6 +112,9 @@ def ensure_schema(db: dict) -> dict:
         if not db.get("timetable"):
             seed_timetable(db)
         db.setdefault("settings", {})["timetableSeeded"] = True
+    if not db.get("settings", {}).get("timetableGrid"):
+        from staff_connect.core import grid_config
+        db["settings"]["timetableGrid"] = grid_config(db)
     if not db.get("settings", {}).get("nonTeachingSeeded"):
         db["users"].setdefault("usr_support", {
             "name": "Ms. Joseph (Support Staff)", "email": "", "department": "dept_office",
@@ -325,12 +328,29 @@ def apply_action(body: dict, actor: str) -> dict:
             if not admin:
                 raise HTTPException(status_code=403, detail="Admin access required")
             if root == "settings":
-                if len(parts) >= 2 and parts[1] not in ("schoolName",):
+                key_name = parts[1] if len(parts) >= 2 else ""
+                if key_name not in ("schoolName", "timetableGrid"):
                     raise HTTPException(status_code=403, detail="Setting is read-only")
-                if op == "put":
-                    db["settings"][parts[1]] = value
-                else:
+                if op != "put":
                     raise HTTPException(status_code=400, detail="Invalid settings operation")
+                if key_name == "timetableGrid":
+                    import re
+                    payload = dict(value or {})
+                    classes = [str(c).strip() for c in (payload.get("classes") or []) if str(c).strip()]
+                    classes = list(dict.fromkeys(classes))[:40]
+                    if any(len(c) > 60 for c in classes):
+                        raise HTTPException(status_code=400, detail="Class names must be 60 characters or fewer")
+                    slots = []
+                    for s in (payload.get("slots") or [])[:20]:
+                        start, end = str(s.get("start", "")), str(s.get("end", ""))
+                        clock = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+                        if not clock.fullmatch(start) or not clock.fullmatch(end) or end <= start:
+                            raise HTTPException(status_code=400, detail="Enter valid time slots (HH:MM, end after start)")
+                        slots.append({"start": start, "end": end})
+                    slots.sort(key=lambda s: s["start"])
+                    db["settings"]["timetableGrid"] = {"classes": classes, "slots": slots}
+                else:
+                    db["settings"][key_name] = value
             elif root == "departments":
                 did = parts[1] if len(parts) > 1 else ""
                 if op == "del":

@@ -5,6 +5,10 @@
         ".read": true,
         ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || !root.child('settings/adminConfigured').val())"
       },
+      "timetableGrid": {
+        ".read": true,
+        ".write": "auth != null && root.child('adminUids').child(auth.uid).val() === true"
+      },
       "adminConfigured": {
         ".read": true,
         ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || !data.exists())"
@@ -66,6 +70,12 @@
       ".read": "auth != null",
       "$taskId": {
         ".write": "auth != null && (root.child('adminUids').child(auth.uid).val() === true || root.child('users').child(auth.uid).child('role').val() === 'coordinator' || !data.exists() || data.child('assignedTo').val() === auth.uid)"
+      }
+    },
+    "timetable": {
+      ".read": "auth != null",
+      "$periodId": {
+        ".write": "auth != null && root.child('adminUids').child(auth.uid).val() === true"
       }
     }
   }

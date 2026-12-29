@@ -73,6 +73,9 @@ class Backend:
     def set_school_name(self, name: str) -> None:
         raise NotImplementedError
 
+    def save_timetable_grid(self, grid: dict) -> None:
+        raise NotImplementedError
+
     def get_admin_code_meta(self) -> dict | None:
         raise NotImplementedError
 
@@ -249,6 +252,11 @@ class LocalBackend(Backend):
     def set_school_name(self, name: str) -> None:
         def op(db):
             db["settings"]["schoolName"] = name
+        self._mutate(op)
+
+    def save_timetable_grid(self, grid: dict) -> None:
+        def op(db):
+            db["settings"]["timetableGrid"] = grid
         self._mutate(op)
 
     def get_admin_code_meta(self) -> dict | None:
@@ -518,6 +526,9 @@ class FirebaseBackend(Backend):
     def set_school_name(self, name: str) -> None:
         self._set("settings/schoolName", name)
 
+    def save_timetable_grid(self, grid: dict) -> None:
+        self._set("settings/timetableGrid", grid)
+
     def get_admin_code_meta(self) -> dict | None:
         return self._request("GET", "settings/adminCode")
 
@@ -682,6 +693,9 @@ class HostedBackend(Backend):
 
     def set_school_name(self, name: str) -> None:
         self._action("put", "settings/schoolName", name)
+
+    def save_timetable_grid(self, grid: dict) -> None:
+        self._action("put", "settings/timetableGrid", grid)
 
     def get_admin_code_meta(self) -> dict | None:
         return None  # hosted admin secret is verified server-side, never exposed

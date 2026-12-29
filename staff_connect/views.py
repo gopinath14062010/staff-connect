@@ -1,20 +1,22 @@
-"""Timetable and Staff management views shared across desktop modes."""
+"""Timetable grid and Staff management views shared across desktop modes."""
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QMessageBox, QScrollArea, QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+    QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
+    QMenu, QMessageBox, QScrollArea, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
-from .core import DAYS, ROLES, now_iso, slugify, uid
+from .core import DAYS, ROLES, grid_config, now_iso, slugify, uid
 from .ui_style import make_button, make_card, make_label
 
 
 # ---------------------------------------------------------------------------
-# Timetable (admin assigns periods to specific staff and edits times)
+# Timetable grid (admin defines class rows & time columns; all staff view it)
 # ---------------------------------------------------------------------------
 
 def staff_choices(db: dict) -> list[tuple[str, str]]:
@@ -26,49 +28,69 @@ def staff_choices(db: dict) -> list[tuple[str, str]]:
 
 
 class PeriodDialog(QDialog):
-    """Full period editor: assign to a staff member, day, start/end time, subject, class, room."""
+    """Assign or edit a period in a class row and time column."""
 
-    def __init__(self, db: dict, current_uid: str, period: dict | None = None, parent=None):
+    def __init__(self, db: dict, current_uid: str, period: dict | None = None,
+                 prefill: dict | None = None, parent=None):
         super().__init__(parent)
         self.db = db
         self.current_uid = current_uid
         self.period = period or {}
-        self.setWindowTitle("Edit period" if period else "Assign period to staff")
-        self.setFixedWidth(460)
+        self.prefill = prefill or {}
+        self.setWindowTitle("Edit period" if period else "Assign period to class & time")
+        self.setFixedWidth(470)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 20)
         root.setSpacing(12)
 
+        grid = grid_config(db)
         form = QFormLayout()
         form.setVerticalSpacing(9)
+
+        self.klass = QComboBox()
+        self.klass.setEditable(True)
+        self.klass.addItems(grid["classes"])
+        self.klass.setCurrentText(
+            self.period.get("class") or self.prefill.get("class")
+            or (grid["classes"][0] if grid["classes"] else "")
+        )
+        self.day = QComboBox()
+        self.day.addItems(DAYS)
+        default_day = self.period.get("day") or self.prefill.get("day") or DAYS[0]
+        if default_day in DAYS:
+            self.day.setCurrentText(default_day)
+        self.start = QLineEdit(self.period.get("start") or self.prefill.get("start") or "08:30")
+        self.start.setPlaceholderText("HH:MM")
+        self.end = QLineEdit(self.period.get("end") or self.prefill.get("end") or "09:15")
+        self.end.setPlaceholderText("HH:MM")
+        self.subject = QLineEdit(self.period.get("subject", ""))
+        self.subject.setPlaceholderText("e.g. Mathematics")
+        self.room = QLineEdit(self.period.get("room", ""))
+        self.room.setPlaceholderText("e.g. Room 101")
         self.teacher = QComboBox()
         for sid, label in staff_choices(db):
             self.teacher.addItem(label, sid)
         idx = self.teacher.findData(self.period.get("teacherId") or current_uid)
         if idx >= 0:
             self.teacher.setCurrentIndex(idx)
-        self.day = QComboBox()
-        self.day.addItems(DAYS)
-        if self.period.get("day") in DAYS:
-            self.day.setCurrentText(self.period["day"])
-        self.start = QLineEdit(self.period.get("start", "08:30"))
-        self.start.setPlaceholderText("HH:MM")
-        self.end = QLineEdit(self.period.get("end", "09:15"))
-        self.end.setPlaceholderText("HH:MM")
-        self.subject = QLineEdit(self.period.get("subject", ""))
-        self.subject.setPlaceholderText("e.g. Mathematics")
-        self.klass = QLineEdit(self.period.get("class", ""))
-        self.klass.setPlaceholderText("e.g. Grade 9 A")
-        self.room = QLineEdit(self.period.get("room", ""))
-        self.room.setPlaceholderText("e.g. Room 101")
-        form.addRow("Assign to staff", self.teacher)
+        form.addRow("Class (row)", self.klass)
         form.addRow("Day", self.day)
         form.addRow("Start time", self.start)
         form.addRow("End time", self.end)
         form.addRow("Subject", self.subject)
-        form.addRow("Class", self.klass)
+        form.addRow("Assigned staff", self.teacher)
         form.addRow("Room", self.room)
         root.addLayout(form)
+
+        presets = QHBoxLayout()
+        presets.setSpacing(5)
+        for s, e in (("08:30", "09:15"), ("09:20", "10:05"), ("10:20", "11:05"),
+                     ("11:30", "12:15"), ("13:30", "14:15"), ("14:30", "15:15")):
+            btn = make_button(f"{s}–{e}")
+            btn.clicked.connect(lambda _=False, a=s, b=e: self._apply_preset(a, b))
+            presets.addWidget(btn)
+        presets.addStretch()
+        root.addLayout(presets)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -77,18 +99,22 @@ class PeriodDialog(QDialog):
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 
+    def _apply_preset(self, start: str, end: str):
+        self.start.setText(start)
+        self.end.setText(end)
+
     def _validate(self):
         import re
+        if not self.klass.currentText().strip():
+            QMessageBox.warning(self, "Missing class", "Enter the class for this row.")
+            return
         if not self.subject.text().strip():
             QMessageBox.warning(self, "Missing subject", "Enter a subject or period name.")
             return
         fmt = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
         start, end = self.start.text().strip(), self.end.text().strip()
-        if not fmt.fullmatch(start) or not fmt.fullmatch(end):
-            QMessageBox.warning(self, "Invalid time", "Enter start and end times as HH:MM (e.g. 08:30).")
-            return
-        if end <= start:
-            QMessageBox.warning(self, "Invalid time", "End time must be after start time.")
+        if not fmt.fullmatch(start) or not fmt.fullmatch(end) or end <= start:
+            QMessageBox.warning(self, "Invalid time", "Enter valid HH:MM times with end after start.")
             return
         if not self.teacher.currentData():
             QMessageBox.warning(self, "Missing staff", "Choose the staff member for this period.")
@@ -102,40 +128,34 @@ class PeriodDialog(QDialog):
             "start": self.start.text().strip(),
             "end": self.end.text().strip(),
             "subject": self.subject.text().strip(),
-            "class": self.klass.text().strip(),
+            "class": self.klass.currentText().strip(),
             "room": self.room.text().strip(),
             "teacherId": self.teacher.currentData() or self.current_uid,
             "createdAt": self.period.get("createdAt") or now_iso(),
         }
 
 
-class TimeDialog(QDialog):
-    """Quick day & time editor for an existing period."""
+class SlotDialog(QDialog):
+    """Add or edit a time column in the timetable grid."""
 
-    def __init__(self, period: dict, parent=None):
+    def __init__(self, slot: dict | None = None, parent=None):
         super().__init__(parent)
-        self.period = period
-        self.setWindowTitle("Edit day & time")
+        self.slot = slot or {}
+        self.setWindowTitle("Edit time column" if slot else "Add time column")
         self.setFixedWidth(380)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 20)
         root.setSpacing(12)
-        root.addWidget(make_label(f"{period.get('subject', 'Period')} — {period.get('day', '')}", "headerSub"))
         form = QFormLayout()
         form.setVerticalSpacing(9)
-        self.day = QComboBox()
-        self.day.addItems(DAYS)
-        if period.get("day") in DAYS:
-            self.day.setCurrentText(period["day"])
-        self.start = QLineEdit(period.get("start", "08:30"))
-        self.end = QLineEdit(period.get("end", "09:15"))
-        form.addRow("Day", self.day)
+        self.start = QLineEdit(self.slot.get("start", "15:30"))
+        self.end = QLineEdit(self.slot.get("end", "16:15"))
         form.addRow("Start time", self.start)
         form.addRow("End time", self.end)
         root.addLayout(form)
         presets = QHBoxLayout()
         presets.setSpacing(5)
-        for s, e in (("08:30", "09:15"), ("09:30", "10:15"), ("10:30", "11:15"),
+        for s, e in (("08:30", "09:15"), ("09:20", "10:05"), ("10:20", "11:05"),
                      ("11:30", "12:15"), ("13:30", "14:15"), ("14:30", "15:15")):
             btn = make_button(f"{s}–{e}")
             btn.clicked.connect(lambda _=False, a=s, b=e: self._apply_preset(a, b))
@@ -162,43 +182,8 @@ class TimeDialog(QDialog):
             return
         self.accept()
 
-    def build_period(self) -> dict:
-        return {**self.period, "day": self.day.currentText(),
-                "start": self.start.text().strip(), "end": self.end.text().strip()}
-
-
-class AssignDialog(QDialog):
-    """Quick staff reassignment for an existing period."""
-
-    def __init__(self, db: dict, period: dict, parent=None):
-        super().__init__(parent)
-        self.period = period
-        self.setWindowTitle("Assign period to staff")
-        self.setFixedWidth(400)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(22, 20, 22, 20)
-        root.setSpacing(12)
-        root.addWidget(make_label(
-            f"{period.get('subject', 'Period')} · {period.get('day', '')} "
-            f"{period.get('start', '')}–{period.get('end', '')}", "headerSub"))
-        self.teacher = QComboBox()
-        for sid, label in staff_choices(db):
-            self.teacher.addItem(label, sid)
-        idx = self.teacher.findData(period.get("teacherId", ""))
-        if idx >= 0:
-            self.teacher.setCurrentIndex(idx)
-        form = QFormLayout()
-        form.addRow("Staff member", self.teacher)
-        root.addLayout(form)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
-
-    def build_period(self) -> dict:
-        return {**self.period, "teacherId": self.teacher.currentData() or ""}
+    def build_slot(self) -> dict:
+        return {"start": self.start.text().strip(), "end": self.end.text().strip()}
 
 
 class TimetableWidget(QWidget):
@@ -221,33 +206,36 @@ class TimetableWidget(QWidget):
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
         title_box.addWidget(make_label("Timetable", "headerTitle"))
-        title_box.addWidget(make_label("Assigned by the school administrator — synced on every device", "headerSub"))
+        title_box.addWidget(make_label("Class rows × timing columns — assigned by the school admin", "headerSub"))
         top.addLayout(title_box, 1)
         self.add_btn = make_button("+ Assign period", accent="true")
         self.add_btn.clicked.connect(self._add_period)
         top.addWidget(self.add_btn)
+        self.add_class_btn = make_button("+ Add class")
+        self.add_class_btn.clicked.connect(self._add_class)
+        top.addWidget(self.add_class_btn)
+        self.add_slot_btn = make_button("+ Add time")
+        self.add_slot_btn.clicked.connect(self._add_slot)
+        top.addWidget(self.add_slot_btn)
         self.staff_combo = QComboBox()
         self.staff_combo.addItem("All staff", "")
         self.staff_combo.currentIndexChanged.connect(self.render)
         top.addWidget(self.staff_combo)
         self.day_combo = QComboBox()
-        self.day_combo.addItem("All days", "")
-        for day in DAYS:
-            self.day_combo.addItem(day, day)
+        self.day_combo.addItems(DAYS)
         self.day_combo.currentIndexChanged.connect(self.render)
         top.addWidget(self.day_combo)
-        self.mine_check = QCheckBox("My timetable")
-        self.mine_check.setChecked(True)
+        self.mine_check = QCheckBox("My classes only")
         self.mine_check.stateChanged.connect(self.render)
         top.addWidget(self.mine_check)
         root.addLayout(top)
 
         self.stats = QHBoxLayout()
         self.stats.setSpacing(8)
+        self.classes_chip = make_label("Classes: 0", "pill")
+        self.slots_chip = make_label("Time slots: 0", "pill")
         self.periods_chip = make_label("Periods: 0", "pill")
-        self.staff_chip = make_label("Assigned staff: 0", "pill")
-        self.days_chip = make_label("Days: 0", "pill")
-        for chip in (self.periods_chip, self.staff_chip, self.days_chip):
+        for chip in (self.classes_chip, self.slots_chip, self.periods_chip):
             chip.setStyleSheet(
                 "background:#F1F5F9;color:#475569;border-radius:9px;padding:5px 10px;"
                 "font-size:11px;font-weight:600;"
@@ -256,17 +244,24 @@ class TimetableWidget(QWidget):
         self.stats.addStretch()
         root.addLayout(self.stats)
 
-        self.scroll = QScrollArea()
-        self.scroll.setObjectName("chatScroll")
-        self.scroll.setWidgetResizable(True)
-        self.container = QWidget()
-        self.container.setObjectName("chatContainer")
-        self.cards_lay = QVBoxLayout(self.container)
-        self.cards_lay.setContentsMargins(0, 2, 0, 10)
-        self.cards_lay.setSpacing(10)
-        self.cards_lay.addStretch(1)
-        self.scroll.setWidget(self.container)
-        root.addWidget(self.scroll, 1)
+        self.table = QTableWidget()
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setHighlightSections(False)
+        self.table.setStyleSheet(
+            "QTableWidget { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:12px;"
+            " gridline-color:#EEF2F6; font-size:12px; }"
+            "QHeaderView::section { background:#F1F5F9; color:#334155; font-weight:700;"
+            " padding:8px 10px; border:0; border-right:1px solid #E2E8F0;"
+            " border-bottom:1px solid #E2E8F0; }"
+            "QTableWidget::item { padding:8px; border-right:1px solid #EEF2F6;"
+            " border-bottom:1px solid #EEF2F6; }"
+        )
+        self.table.cellClicked.connect(self._cell_clicked)
+        self.table.horizontalHeader().sectionClicked.connect(self._slot_header_clicked)
+        root.addWidget(self.table, 1)
 
     @property
     def can_edit(self) -> bool:
@@ -278,6 +273,8 @@ class TimetableWidget(QWidget):
         self.is_admin = is_admin
         self.role = db.get("users", {}).get(current_uid, {}).get("role", "")
         self.add_btn.setVisible(self.can_edit)
+        self.add_class_btn.setVisible(self.can_edit)
+        self.add_slot_btn.setVisible(self.can_edit)
         self.staff_combo.setVisible(self.can_edit)
         self.mine_check.setVisible(not self.can_edit)
         if self.can_edit:
@@ -294,113 +291,232 @@ class TimetableWidget(QWidget):
         self.render()
 
     def _visible(self) -> list[tuple[str, dict]]:
-        day = self.day_combo.currentData() or ""
+        day = self.day_combo.currentText()
         mine = not self.can_edit and self.mine_check.isChecked()
         staff = self.staff_combo.currentData() if self.can_edit else ""
         items = [(pid, p) for pid, p in self.db.get("timetable", {}).items()
-                 if (not day or p.get("day") == day)
+                 if p.get("day") == day
                  and (not mine or p.get("teacherId") == self.current_uid)
                  and (not staff or p.get("teacherId") == staff)]
-        return sorted(items, key=lambda kv: (DAYS.index(kv[1].get("day")) if kv[1].get("day") in DAYS else 99,
-                                             kv[1].get("start", "")))
+        return sorted(items, key=lambda kv: (kv[1].get("start", ""), kv[1].get("class", "")))
 
     def render(self):
+        grid = grid_config(self.db)
+        classes, slots = grid["classes"], grid["slots"]
+        day = self.day_combo.currentText()
+        staff_filter = self.staff_combo.currentData() if self.can_edit else ""
+        mine_only = not self.can_edit and self.mine_check.isChecked()
         items = self._visible()
-        self.periods_chip.setText(f"Periods: {len(items)}")
-        self.staff_chip.setText(f"Assigned staff: {len({p.get('teacherId') for _, p in items})}")
-        self.days_chip.setText(f"Days: {len({p.get('day') for _, p in items})}")
-        near_top = self.scroll.verticalScrollBar().value() <= 40
-        while self.cards_lay.count() > 1:
-            item = self.cards_lay.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
-        if not items:
-            empty = make_label("No periods scheduled in this view.", "emptyHint")
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.cards_lay.insertWidget(0, empty)
-        last_day = None
-        for pid, period in items:
-            if period.get("day") != last_day:
-                last_day = period.get("day")
-                head = make_label(str(last_day), "sideSection")
-                head.setStyleSheet("color:#64748B;font-size:11px;font-weight:800;letter-spacing:.8px;margin-top:6px;")
-                self.cards_lay.insertWidget(self.cards_lay.count() - 1, head)
-            self.cards_lay.insertWidget(self.cards_lay.count() - 1, self._card(pid, period))
-        if near_top:
-            from PyQt6.QtCore import QTimer
-            QTimer.singleShot(20, lambda: self.scroll.verticalScrollBar().setValue(0))
+        self.classes_chip.setText(f"Classes: {len(classes)}")
+        self.slots_chip.setText(f"Time slots: {len(slots)}")
+        self.periods_chip.setText(f"Periods ({day}): {len(items)}")
 
-    def _card(self, pid: str, period: dict) -> QWidget:
-        card = make_card()
-        card.setStyleSheet("QFrame { background:#FFFFFF; border:1px solid #E2E8F0; border-left:4px solid #C99036; border-radius:11px; }")
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 11, 14, 11)
-        lay.setSpacing(6)
-        top = QHBoxLayout()
-        time_chip = make_label(f"{period.get('start', '')} – {period.get('end', '')}", "pill")
-        time_chip.setStyleSheet("background:#FEF3C7;color:#92400E;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;")
-        top.addWidget(time_chip)
-        top.addWidget(make_label(period.get("subject", "Period"), "headerTitle"), 1)
-        staff_name = self.db.get("users", {}).get(period.get("teacherId", ""), {}).get("name", "Unassigned")
-        badge = make_label(staff_name, "pill")
-        badge.setStyleSheet("background:#EFF6FF;color:#1E40AF;border-radius:8px;padding:3px 9px;font-size:10px;font-weight:700;")
-        top.addWidget(badge)
-        lay.addLayout(top)
-        lay.addWidget(make_label(f"Assigned to: {staff_name}", "headerSub", word_wrap=True))
-        if self.can_edit:
-            actions = QHBoxLayout()
-            actions.setSpacing(7)
-            time_btn = make_button("Edit time")
-            time_btn.clicked.connect(lambda: self._edit_time(period))
-            reassign = make_button("Reassign")
-            reassign.clicked.connect(lambda: self._reassign(period))
-            edit = make_button("Edit")
-            edit.clicked.connect(lambda: self._edit_period(period))
-            remove = make_button("Delete", danger="true")
-            remove.clicked.connect(lambda: self._delete_period(pid))
-            for btn in (time_btn, reassign, edit, remove):
-                actions.addWidget(btn)
-            actions.addStretch()
-            lay.addLayout(actions)
-        return card
+        self.table.blockSignals(True)
+        self.table.clear()
+        self.table.setRowCount(len(classes))
+        self.table.setColumnCount(len(slots) + 1)
+        self.table.setHorizontalHeaderLabels(["Class / Time"] + [f"{s['start']} – {s['end']}" for s in slots])
+        self.table.setVerticalHeaderLabels(classes)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        for c in range(1, len(slots) + 1):
+            self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        by_cell = {(p.get("class", ""), p.get("start", ""), p.get("end", "")): (pid, p)
+                   for pid, p in self.db.get("timetable", {}).items() if p.get("day") == day}
 
-    def _add_period(self):
+        for r, klass in enumerate(classes):
+            key_item = QTableWidgetItem(klass)
+            font = QFont()
+            font.setBold(True)
+            key_item.setFont(font)
+            key_item.setBackground(QColor("#F8FAFC"))
+            key_item.setData(Qt.ItemDataRole.UserRole, {"kind": "class", "name": klass, "row": r})
+            self.table.setItem(r, 0, key_item)
+            for c, slot in enumerate(slots, start=1):
+                hit = by_cell.get((klass, slot["start"], slot["end"]))
+                item = QTableWidgetItem()
+                if hit:
+                    pid, p = hit
+                    staff_name = self.db.get("users", {}).get(p.get("teacherId", ""), {}).get("name", "Unassigned")
+                    parts = [p.get("subject", "Period"), staff_name, p.get("room", "")]
+                    item.setText("\n".join(x for x in parts if x))
+                    item.setToolTip(
+                        f"{day} · {slot['start']}–{slot['end']}\nClass: {klass}\n"
+                        f"Subject: {p.get('subject', '')}\nStaff: {staff_name}\nRoom: {p.get('room', '')}"
+                    )
+                    own = p.get("teacherId") == self.current_uid
+                    item.setBackground(QColor("#DBEAFE" if own else "#FEF3C7"))
+                    item.setForeground(QColor("#1E3A8A" if own else "#78350F"))
+                    dim = bool((staff_filter and p.get("teacherId") != staff_filter)
+                               or (mine_only and not own))
+                    if dim:
+                        item.setForeground(QColor("#94A3B8"))
+                    item.setData(Qt.ItemDataRole.UserRole, {"kind": "period", "id": pid, "period": p})
+                else:
+                    item.setText("+" if self.can_edit else "—")
+                    item.setForeground(QColor("#94A3B8"))
+                    item.setData(Qt.ItemDataRole.UserRole, {
+                        "kind": "empty", "class": klass, "day": day,
+                        "start": slot["start"], "end": slot["end"],
+                    })
+                self.table.setItem(r, c, item)
+        self.table.resizeRowsToContents()
+        for r in range(len(classes)):
+            self.table.setRowHeight(r, max(74, self.table.rowHeight(r)))
+        self.table.blockSignals(False)
+
+    def _cell_clicked(self, row: int, col: int):
+        item = self.table.item(row, col)
+        meta = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not meta or not self.can_edit:
+            return
+        if meta["kind"] == "class":
+            self._class_menu(meta["name"], row)
+        elif meta["kind"] == "empty":
+            self._add_period(prefill={"class": meta["class"], "day": meta["day"],
+                                      "start": meta["start"], "end": meta["end"]})
+        elif meta["kind"] == "period":
+            self._edit_period(meta["period"])
+
+    def _slot_header_clicked(self, col: int):
+        if not self.can_edit or col < 1:
+            return
+        slots = grid_config(self.db)["slots"]
+        index = col - 1
+        if index >= len(slots):
+            return
+        menu = QMenu(self)
+        menu.addAction("Edit time", lambda: self._edit_slot(index))
+        menu.addAction("Delete time column", lambda: self._delete_slot(index))
+        menu.exec(self.table.horizontalHeader().mapToGlobal(
+            QPoint(self.table.horizontalHeader().sectionViewportPosition(col) + 40, 20)))
+
+    def _class_menu(self, klass: str, row: int):
+        menu = QMenu(self)
+        menu.addAction("Rename class", lambda: self._rename_class(row))
+        menu.addAction("Delete class row", lambda: self._delete_class(klass))
+        menu.exec(self.table.viewport().mapToGlobal(
+            QPoint(self.table.columnViewportPosition(0) + 60, self.table.rowViewportPosition(row) + 20)))
+
+    def _save_grid(self, grid: dict, message: str = "Timetable grid updated."):
+        try:
+            self.backend.save_timetable_grid(grid)
+            self.changed.emit()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Could not update timetable grid", str(exc))
+
+    def _add_class(self):
         if not self.can_edit:
             return
-        dlg = PeriodDialog(self.db, self.current_uid, parent=self)
+        name, ok = QInputDialog.getText(self, "Add class row", "Class name (e.g. Grade 11 A):")
+        name = name.strip()
+        if not ok or not name:
+            return
+        grid = grid_config(self.db)
+        if name in grid["classes"]:
+            QMessageBox.information(self, "Already exists", "That class row already exists.")
+            return
+        grid["classes"] = [*grid["classes"], name]
+        self._save_grid(grid, "Class row added.")
+
+    def _rename_class(self, row: int):
+        grid = grid_config(self.db)
+        old = grid["classes"][row]
+        name, ok = QInputDialog.getText(self, "Rename class row", "Class name:", text=old)
+        name = name.strip()
+        if not ok or not name or name == old:
+            return
+        grid["classes"][row] = name
+        for pid, p in self.db.get("timetable", {}).items():
+            if p.get("class") == old:
+                try:
+                    self.backend.save_period(pid, {**p, "class": name})
+                except Exception as exc:  # noqa: BLE001
+                    QMessageBox.critical(self, "Could not rename class", str(exc))
+                    return
+        self._save_grid(grid, "Class row renamed.")
+
+    def _delete_class(self, klass: str):
+        reply = QMessageBox.question(
+            self, "Delete class row", f'Delete "{klass}" and all periods scheduled for it?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        grid = grid_config(self.db)
+        for pid, p in list(self.db.get("timetable", {}).items()):
+            if p.get("class") == klass:
+                try:
+                    self.backend.delete_period(pid)
+                except Exception as exc:  # noqa: BLE001
+                    QMessageBox.critical(self, "Could not delete period", str(exc))
+                    return
+        grid["classes"] = [c for c in grid["classes"] if c != klass]
+        self._save_grid(grid, "Class row removed.")
+
+    def _add_slot(self):
+        if not self.can_edit:
+            return
+        dlg = SlotDialog(parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        self._save(dlg.build_period())
+        grid = grid_config(self.db)
+        slot = dlg.build_slot()
+        grid["slots"] = sorted([*grid["slots"], slot], key=lambda s: s["start"])
+        self._save_grid(grid, "Time column added.")
 
-    def _edit_time(self, period: dict):
-        dlg = TimeDialog(period, self)
+    def _edit_slot(self, index: int):
+        grid = grid_config(self.db)
+        old = grid["slots"][index]
+        dlg = SlotDialog(old, self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        self._save(dlg.build_period())
+        slot = dlg.build_slot()
+        if slot == old:
+            return
+        for pid, p in list(self.db.get("timetable", {}).items()):
+            if p.get("start") == old["start"] and p.get("end") == old["end"]:
+                try:
+                    self.backend.save_period(pid, {**p, **slot})
+                except Exception as exc:  # noqa: BLE001
+                    QMessageBox.critical(self, "Could not update time column", str(exc))
+                    return
+        grid["slots"][index] = slot
+        grid["slots"].sort(key=lambda s: s["start"])
+        self._save_grid(grid, "Time column updated.")
 
-    def _reassign(self, period: dict):
-        dlg = AssignDialog(self.db, period, self)
+    def _delete_slot(self, index: int):
+        grid = grid_config(self.db)
+        slot = grid["slots"][index]
+        reply = QMessageBox.question(
+            self, "Delete time column",
+            f'Delete {slot["start"]}–{slot["end"]} and all periods in it?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        for pid, p in list(self.db.get("timetable", {}).items()):
+            if p.get("start") == slot["start"] and p.get("end") == slot["end"]:
+                try:
+                    self.backend.delete_period(pid)
+                except Exception as exc:  # noqa: BLE001
+                    QMessageBox.critical(self, "Could not delete period", str(exc))
+                    return
+        grid["slots"].pop(index)
+        self._save_grid(grid, "Time column removed.")
+
+    def _add_period(self, prefill: dict | None = None):
+        if not self.can_edit:
+            return
+        dlg = PeriodDialog(self.db, self.current_uid, prefill=prefill, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         self._save(dlg.build_period())
 
     def _edit_period(self, period: dict):
-        dlg = PeriodDialog(self.db, self.current_uid, period, self)
+        dlg = PeriodDialog(self.db, self.current_uid, period, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         self._save(dlg.build_period())
-
-    def _save(self, period: dict):
-        try:
-            if hasattr(self.backend, "save_period"):
-                self.backend.save_period(period["id"], period)
-            else:
-                from .storage import BackendError
-                raise BackendError("Timetable saving is not supported in this mode")
-            self.changed.emit()
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Could not save period", str(exc))
 
     def _delete_period(self, pid: str):
         reply = QMessageBox.question(self, "Delete period", "Remove this period from the timetable?",
@@ -416,6 +532,28 @@ class TimetableWidget(QWidget):
             self.changed.emit()
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Could not delete period", str(exc))
+
+    def _save(self, period: dict):
+        try:
+            grid = grid_config(self.db)
+            changed = False
+            if period["class"] not in grid["classes"]:
+                grid["classes"] = [*grid["classes"], period["class"]]
+                changed = True
+            slot = {"start": period["start"], "end": period["end"]}
+            if slot not in grid["slots"]:
+                grid["slots"] = sorted([*grid["slots"], slot], key=lambda s: s["start"])
+                changed = True
+            if changed and hasattr(self.backend, "save_timetable_grid"):
+                self.backend.save_timetable_grid(grid)
+            if hasattr(self.backend, "save_period"):
+                self.backend.save_period(period["id"], period)
+            else:
+                from .storage import BackendError
+                raise BackendError("Timetable saving is not supported in this mode")
+            self.changed.emit()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Could not save period", str(exc))
 
 
 # ---------------------------------------------------------------------------

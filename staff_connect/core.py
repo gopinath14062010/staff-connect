@@ -42,6 +42,27 @@ ROLES = {
 }
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+DEFAULT_TIME_SLOTS = [
+    ("08:30", "09:15"), ("09:20", "10:05"), ("10:20", "11:05"),
+    ("11:30", "12:15"), ("13:30", "14:15"), ("14:30", "15:15"),
+]
+
+
+def grid_config(db: dict) -> dict:
+    """Class rows and time-slot columns that define the timetable grid."""
+    grid = (db.get("settings", {}) or {}).get("timetableGrid") or {}
+    classes = [str(c).strip() for c in grid.get("classes", []) if str(c).strip()]
+    if not classes:
+        classes = sorted({str(p.get("class", "")).strip() for p in db.get("timetable", {}).values()
+                          if p.get("class")}) or ["Grade 9 A", "Grade 10 A"]
+    slots = [
+        {"start": str(s["start"]), "end": str(s["end"])}
+        for s in grid.get("slots", [])
+        if isinstance(s, dict) and s.get("start") and s.get("end")
+    ]
+    if not slots:
+        slots = [{"start": a, "end": b} for a, b in DEFAULT_TIME_SLOTS]
+    return {"classes": classes, "slots": slots}
 
 TASK_TYPES = [
     "Call a student",
@@ -303,6 +324,10 @@ def demo_seed() -> dict:
             "subject": subject, "class": klass, "teacherId": teacher_id,
             "room": room, "createdAt": now_iso(),
         }
+    db["settings"]["timetableGrid"] = {
+        "classes": sorted({p[4] for p in periods}),
+        "slots": [{"start": a, "end": b} for a, b in DEFAULT_TIME_SLOTS],
+    }
 
     return db
 

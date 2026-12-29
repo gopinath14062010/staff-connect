@@ -254,6 +254,34 @@ class HostedServerTests(unittest.TestCase):
             "subject": "Geometry", "teacherId": "usr_missing"}).status_code, 404)
         self.assertEqual(self.act("del", "timetable/tt_own").status_code, 200)
 
+    def test_timetable_grid_settings_admin_only(self):
+        state = self.client.get("/api/state", headers=self.auth_for()).json()
+        grid = state["settings"]["timetableGrid"]
+        self.assertGreaterEqual(len(grid["classes"]), 3)
+        self.assertGreaterEqual(len(grid["slots"]), 5)
+
+        update = self.act("put", "settings/timetableGrid", value={
+            "classes": ["Grade 9 A", "Grade 10 A", "Grade 11 A"],
+            "slots": [{"start": "08:30", "end": "09:15"}, {"start": "09:30", "end": "10:15"}],
+        })
+        self.assertEqual(update.status_code, 200, update.text)
+        saved = update.json()["db"]["settings"]["timetableGrid"]
+        self.assertEqual(saved["classes"], ["Grade 9 A", "Grade 10 A", "Grade 11 A"])
+        self.assertEqual(len(saved["slots"]), 2)
+
+        self.assertEqual(self.act("put", "settings/timetableGrid", value={
+            "classes": ["Grade 9 A"], "slots": [{"start": "11:00", "end": "10:00"}],
+        }).status_code, 400)
+
+        # Non-admin staff can read the grid but cannot change it
+        teacher = self.client.post("/api/login", json={
+            "profile": "teacher", "username": "teacher1", "password": "teacher123"}).json()
+        auth = {"Authorization": "Bearer " + teacher["token"]}
+        self.assertEqual(self.client.get("/api/state", headers=auth).json()["settings"]["timetableGrid"], saved)
+        self.assertEqual(self.client.post("/api/action", json={
+            "op": "put", "path": "settings/timetableGrid",
+            "value": {"classes": ["X"], "slots": []}}, headers=auth).status_code, 403)
+
 
 class FakePostgresTests(unittest.TestCase):
     """Verify PostgresDB state logic with an in-memory fake psycopg connection."""
