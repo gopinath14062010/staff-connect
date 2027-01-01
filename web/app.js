@@ -551,8 +551,10 @@
 
   function gridSettings() {
     const g = state.db.settings?.timetableGrid || {};
-    const classes = Array.isArray(g.classes)
-      ? g.classes.map((c) => String(c).trim()).filter(Boolean)
+    const configured = Array.isArray(g.classes)
+      ? g.classes.map((c) => String(c).trim()).filter(Boolean) : [];
+    const classes = configured.length
+      ? configured
       : [...new Set(Object.values(state.db.timetable || {}).map((p) => p.class).filter(Boolean))].sort();
     const slots = Array.isArray(g.slots) && g.slots.length
       ? g.slots : DEFAULT_SLOTS.map(([start, end]) => ({ start, end }));
@@ -601,7 +603,9 @@
       + `<span class="stat">Periods: ${dayPeriods.length}</span>`;
 
     const wrap = $('timetableList');
-    let html = '<table id="timetableGrid" class="tt-grid"><thead><tr><th class="grid-corner">Class / Time</th>';
+    let html = (slots.length > 3
+      ? '<div class="grid-hint mobile-only">Swipe sideways to see more time slots →</div>' : '')
+      + '<table id="timetableGrid" class="tt-grid"><thead><tr><th class="grid-corner">Class / Time</th>';
     slots.forEach((s, i) => {
       html += `<th class="grid-slot${admin ? ' editable' : ''}" data-slot="${i}"`
         + `${admin ? ' title="Click to edit or remove this time column"' : ''}>`
