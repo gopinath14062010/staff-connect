@@ -1741,5 +1741,5 @@
       await showLogin();
     }
   }
-  init();
+  init().finally(() => document.getElementById('bootSplash')?.classList.add('hidden'));
 })();

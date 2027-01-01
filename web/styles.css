@@ -71,6 +71,24 @@ body::before {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, .26); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, .45); background-clip: padding-box; }
+.boot-splash {
+  position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(circle at 20% 15%, rgba(201, 144, 54, .3), transparent 45%),
+              linear-gradient(145deg, #0A172B, #16325C);
+  color: #FFF; animation: fadeIn .25s ease both;
+}
+.boot-card {
+  text-align: center; max-width: 340px;
+  background: rgba(255, 255, 255, .12);
+  -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, .22); border-radius: 22px; padding: 30px 26px;
+  box-shadow: 0 24px 60px rgba(2, 6, 23, .35), inset 0 1px 0 rgba(255, 255, 255, .28);
+  animation: modalIn .45s var(--ease-spring) both;
+}
+.boot-card .brand-mark { margin: 0 auto; width: 58px; height: 58px; }
+.boot-card h1 { margin: 16px 0 6px; font-size: 19px; letter-spacing: -.3px; }
+.boot-card p { margin: 0; color: #C7D2FE; font-size: 12.5px; }
+.boot-card .btn { margin-top: 16px; }
 .hidden { display: none !important; }
 .mobile-only { display: none; }
 .desktop-only { display: flex; }
