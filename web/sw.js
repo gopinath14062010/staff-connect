@@ -1,4 +1,4 @@
-const CACHE = 'staff-connect-v13';
+const CACHE = 'staff-connect-v14';
 const FILES = [
   './', './index.html', './styles.css?v=10', './config.js?v=10',
   './app.js?v=10', './manifest.json', './crest.svg?v=10',

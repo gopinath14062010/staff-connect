@@ -1014,15 +1014,26 @@
     btn.addEventListener('click', () => { onClick(); closeDrawer(); });
     return btn;
   }
-  function select(kind, id) { state.selected = { kind, id }; render(); $('chatScroll').scrollTop = $('chatScroll').scrollHeight; }
+  function select(kind, id) {
+    state.selected = { kind, id };
+    state.chatSig = '';
+    state.chatStickBottom = true;
+    render();
+    const sc = $('chatScroll');
+    sc.scrollTop = sc.scrollHeight;
+  }
 
   function renderChat() {
     const box = $('chatContainer');
-    box.innerHTML = '';
     const pinnedBar = $('pinnedBar');
-    pinnedBar.classList.add('hidden');
-    $('btnAnnounce').classList.add('hidden');
+    const sc = $('chatScroll');
     if (!state.selected) {
+      const sig = 'none';
+      if (state.chatSig === sig) return;
+      state.chatSig = sig;
+      box.innerHTML = '';
+      pinnedBar.classList.add('hidden');
+      $('btnAnnounce').classList.add('hidden');
       $('headerTitle').textContent = 'No channels yet';
       $('headerSub').textContent = 'Ask your admin to create channels and departments.';
       $('headerPill').classList.add('hidden');
@@ -1030,30 +1041,51 @@
       return;
     }
     const { kind, id } = state.selected;
+    const admin = isAdmin();
     let messages;
+    let headerTitle = '';
+    let headerSub = '';
+    let pillText = '';
+    let showAnnounce = false;
+    let pinnedText = '';
     if (kind === 'channel') {
       const ch = state.db.channels?.[id] || {};
-      $('headerTitle').textContent = ch.name || id;
-      $('headerSub').textContent = ch.description || '';
-      const pill = $('headerPill');
-      pill.textContent = ch.type === 'announcement' ? 'ANNOUNCEMENT' : deptName(ch.department);
-      pill.classList.remove('hidden');
-      $('btnAnnounce').classList.toggle('hidden', !isAdmin());
+      headerTitle = ch.name || id;
+      headerSub = ch.description || '';
+      pillText = ch.type === 'announcement' ? 'ANNOUNCEMENT' : deptName(ch.department);
+      showAnnounce = admin;
       messages = state.db.messages?.[id] || {};
       const pinned = sortedMsgs(messages).filter(([, m]) => m.pinned);
-      if (pinned.length) {
-        $('pinnedText').textContent = pinned.slice(0, 3).map(([, m]) => m.text).join('  •  ');
-        pinnedBar.classList.remove('hidden');
-      }
+      pinnedText = pinned.length ? pinned.slice(0, 3).map(([, m]) => m.text).join('  •  ') : '';
     } else {
       const dm = state.db.dms?.[id] || {};
-      $('headerTitle').textContent = dmPartner(dm);
-      $('headerSub').textContent = 'Private conversation';
-      $('headerPill').textContent = 'DIRECT';
-      $('headerPill').classList.remove('hidden');
+      headerTitle = dmPartner(dm);
+      headerSub = 'Private conversation';
+      pillText = 'DIRECT';
       messages = state.db.dmMessages?.[id] || {};
     }
     const entries = sortedMsgs(messages);
+    const sig = JSON.stringify([kind, id, admin, state.uid, headerTitle, headerSub, pillText, showAnnounce, pinnedText,
+      entries.map(([mid, m]) => [mid, m.senderId, m.senderName, m.text, m.createdAt, !!m.pinned])]);
+    if (state.chatSig === sig) return;
+
+    const wasNearBottom = state.chatStickBottom || (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80);
+    const prevTop = sc.scrollTop;
+    state.chatSig = sig;
+
+    $('headerTitle').textContent = headerTitle;
+    $('headerSub').textContent = headerSub;
+    $('headerPill').textContent = pillText;
+    $('headerPill').classList.remove('hidden');
+    $('btnAnnounce').classList.toggle('hidden', !showAnnounce);
+    if (pinnedText) {
+      $('pinnedText').textContent = pinnedText;
+      pinnedBar.classList.remove('hidden');
+    } else {
+      pinnedBar.classList.add('hidden');
+    }
+
+    box.innerHTML = '';
     if (!entries.length) box.innerHTML = '<p class="empty-chat">No messages yet. Say hello!</p>';
     for (const [mid, msg] of entries) {
       const mine = msg.senderId === state.uid;
@@ -1072,7 +1104,7 @@
       text.className = 'bubble-text';
       text.textContent = msg.text || '';
       bubble.appendChild(text);
-      if (isAdmin() && kind === 'channel') {
+      if (admin && kind === 'channel') {
         const acts = document.createElement('div');
         acts.className = 'bubble-actions';
         const pinBtn = document.createElement('button');
@@ -1089,7 +1121,8 @@
       row.appendChild(bubble);
       box.appendChild(row);
     }
-    $('chatScroll').scrollTop = $('chatScroll').scrollHeight;
+    sc.scrollTop = wasNearBottom ? sc.scrollHeight : prevTop;
+    state.chatStickBottom = false;
   }
   function showErr(exc) { toast(errMsg(exc)); }
 
